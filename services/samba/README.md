@@ -21,3 +21,11 @@ Router Admin → 服务 → 文件共享 → Samba 提供连接说明、启停�
 部署验证包括：Windows 原生 SMB 使用密码登录、中文小文件读写与清理；SMB3 客户端登录；访客不能访问共享；服务停止后端口关闭且无遗留 smbd，启动及重启后端口恢复。为避免影响正在运行的任务，不执行大文件吞吐测试。
 
 后台新增服务卡片使用 `admin/backend/deploy-samba-service-card.sh`，参数为暂存后端程序及前端压缩包的 SHA-256。部署带备份、健康检查和回滚，并校验原订阅缓存未变化。
+
+## 手机内部存储的性能
+
+启动时 `optimize-share-path.py` 检查 `/mnt/pass_through/0/emulated` 是否为 sdcardfs 挂载，并通过临时标记确认其 `0/RouterShare` 与 `/storage/emulated/0/RouterShare` 是同一个目录。可用时仅替换 `[Shared]` 的路径；不可用时选择原路径。自定义共享路径保持原样。脚本不使用原始 `/data/media` 目录，保留 Android 的共享存储权限处理。
+
+每次实际修改前通过 `testparm`，在 root 私有目录保存原配置并原子替换；`--check` 只检查选择结果。启动时执行一次，没有后台轮询。现有安装更新时复制 helper 和启动脚本到 `/data/adb/router-samba/`；修改运行中配置后用 `smbcontrol -s /data/adb/router-samba/smb.conf all reload-config` 热加载，无需重启正在复制的服务。升级前应保留原脚本和配置以便回滚。
+
+2026-11-26 同一 Windows 客户端实测：96 MiB 大文件原路径约 51–54 MB/s、sdcardfs 约 60–65 MB/s；48 个 256 KiB 文件约 4.7 → 6.8 MB/s。结果受 Wi-Fi 和并发任务影响，不能视为固定速度。大量日志备份仍建议先压缩打包，减少传输字节数和逐文件操作。

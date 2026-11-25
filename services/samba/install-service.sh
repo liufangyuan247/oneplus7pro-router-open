@@ -9,6 +9,7 @@ SERVICE="$HOME/router-stack/services/samba"
 mkdir -p /storage/emulated/0/RouterShare
 su -c "$PREFIX/bin/python '$STAGE/bootstrap.py'"
 su -c "cp '$STAGE/samba-root.sh' /data/adb/router-samba/samba-root.sh; chown root:root /data/adb/router-samba/samba-root.sh; chmod 700 /data/adb/router-samba/samba-root.sh; /system/bin/sh -n /data/adb/router-samba/samba-root.sh"
+su -c "cp '$STAGE/optimize-share-path.py' /data/adb/router-samba/optimize-share-path.py && chown root:root /data/adb/router-samba/optimize-share-path.py && chmod 700 /data/adb/router-samba/optimize-share-path.py"
 NEW="$STAGE/service"
 mkdir -p "$NEW/log/main"
 cp "$STAGE/samba-service-run" "$NEW/run"

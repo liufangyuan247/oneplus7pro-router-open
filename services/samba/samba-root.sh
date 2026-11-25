@@ -22,6 +22,9 @@ esac
 [ -s "$CONFIG" ]
 old=$(cat "$PIDFILE" 2>/dev/null || true)
 if matches "$old"; then echo 'Samba is already running' >&2; exit 1; fi
+if [ -f "$BASE/optimize-share-path.py" ]; then
+    "$PREFIX/bin/python" "$BASE/optimize-share-path.py" || echo 'Samba share path selection failed; retained existing configuration' >&2
+fi
 umask 077
 echo $$ > "$PIDFILE"
 exec "$PREFIX/bin/smbd" --foreground --no-process-group --debug-stdout --configfile="$CONFIG"
