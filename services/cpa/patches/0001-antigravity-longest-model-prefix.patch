@@ -1,0 +1,342 @@
+diff --git a/sdk/api/handlers/handlers_model_prefix.go b/sdk/api/handlers/handlers_model_prefix.go
+new file mode 100644
+index 0000000..17c6b33
+--- /dev/null
++++ b/sdk/api/handlers/handlers_model_prefix.go
+@@ -0,0 +1,45 @@
++package handlers
++
++import (
++	"slices"
++	"strings"
++
++	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
++)
++
++// antigravityModelPrefix resolves an unknown Gemini/Claude name to its longest
++// registered terminal-* alias, then its longest hyphen-delimited model prefix.
++// Explicit wildcard rules always take precedence over inferred prefixes.
++// It deliberately consults registrations,
++// not the availability list: cooldowns must not silently select a shorter model.
++// Exact models/aliases, plugin routes and Home routing are handled by the caller.
++func antigravityModelPrefix(model string) string {
++	lower := strings.ToLower(model)
++	if !strings.HasPrefix(lower, "gemini-") && !strings.HasPrefix(lower, "claude-") {
++		return ""
++	}
++	// Limit compatibility names to model-ID characters. Malformed requests stay
++	// errors rather than becoming valid by stripping their invalid suffix.
++	for _, ch := range lower {
++		if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '.') {
++			return ""
++		}
++	}
++	for index := len(lower); index > 0; index-- {
++		candidate := lower[:index] + "*"
++		if slices.Contains(util.GetProviderName(candidate), "antigravity") {
++			return candidate
++		}
++	}
++	for candidate := lower; ; {
++		index := strings.LastIndexByte(candidate, '-')
++		if index <= 0 {
++			break
++		}
++		candidate = candidate[:index]
++		if slices.Contains(util.GetProviderName(candidate), "antigravity") {
++			return candidate
++		}
++	}
++	return ""
++}
+diff --git a/sdk/api/handlers/handlers_model_prefix_test.go b/sdk/api/handlers/handlers_model_prefix_test.go
+new file mode 100644
+index 0000000..992aa2e
+--- /dev/null
++++ b/sdk/api/handlers/handlers_model_prefix_test.go
+@@ -0,0 +1,184 @@
++package handlers
++
++import (
++	"context"
++	"reflect"
++	"strings"
++	"testing"
++
++	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
++	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
++	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
++	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
++	sdkconfig "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
++)
++
++func TestAntigravityLongestPrefix(t *testing.T) {
++	reg := registry.GetGlobalRegistry()
++	id := t.Name()
++	reg.RegisterClient(id, "antigravity", []*registry.ModelInfo{
++		{ID: "gemini-3.1-flash"}, {ID: "gemini-3.1-flash-lite"},
++		{ID: "gemini-3.1-flash-*"}, {ID: "gemini-3.1-flash-lite-*"},
++		{ID: "gemini-4-neon-*"}, {ID: "claude-sonnet-5-5-*"},
++		{ID: "claude-sonnet-5.5-*"}, {ID: "gpt-prefix-test"},
++	})
++	reg.RegisterClient(id+"/exact", "gemini", []*registry.ModelInfo{{ID: "gemini-3.1-flash-lite-preview-exact"}})
++	reg.RegisterClient(id+"/other", "gemini", []*registry.ModelInfo{{ID: "gemini-9-other"}})
++	t.Cleanup(func() {
++		for _, client := range []string{id, id + "/exact", id + "/other"} {
++			reg.UnregisterClient(client)
++		}
++	})
++	h := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil))
++	for _, tc := range []struct{ request, target, provider string }{
++		{"gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite-*", "antigravity"},
++		{"gemini-3.1-flash-lite-preview-20261125", "gemini-3.1-flash-lite-*", "antigravity"},
++		{"gemini-3.1-flash-preview", "gemini-3.1-flash-*", "antigravity"},
++		{"gemini-3.1-flash-lite-preview(high)", "gemini-3.1-flash-lite-*(high)", "antigravity"},
++		{"Gemini-3.1-Flash-Lite-Preview", "gemini-3.1-flash-lite-*", "antigravity"},
++		{"gemini-4-neon-preview", "gemini-4-neon-*", "antigravity"},
++		{"claude-sonnet-5-5-preview", "claude-sonnet-5-5-*", "antigravity"},
++		{"claude-sonnet-5.5-preview", "claude-sonnet-5.5-*", "antigravity"},
++		{"gemini-3.1-flash-lite", "gemini-3.1-flash-lite", "antigravity"},
++		{"gemini-3.1-flash-lite-preview-exact", "gemini-3.1-flash-lite-preview-exact", "gemini"},
++		{"gemini-3.10-flash-lite-preview", "", ""},
++		{"gemini-3.1-flashlight", "", ""},
++		{"gemini-9-other-preview", "", ""},
++		{"gpt-prefix-test-preview", "", ""},
++		{"tenant/gemini-3.1-flash-lite-preview", "", ""},
++		{"gemini-3.1-flash-lite-preview/invalid", "", ""},
++		{"gemini-3.1-flash-lite-\"invalid", "", ""},
++		{"gemini-3.1-flash-lite-\ninvalid", "", ""},
++	} {
++		t.Run(tc.request, func(t *testing.T) {
++			providers, target, err := h.getRequestDetails(tc.request)
++			if tc.target == "" {
++				if err == nil {
++					t.Fatal("expected model_not_found")
++				}
++				return
++			}
++			if err != nil || target != tc.target || !reflect.DeepEqual(providers, []string{tc.provider}) {
++				t.Fatalf("got %v, %q, %v; want %s, %s", providers, target, err, tc.provider, tc.target)
++			}
++		})
++	}
++	// Live registrations, including aliases, are consulted on every request.
++	reg.RegisterClient(id+"/new", "antigravity", []*registry.ModelInfo{{ID: "gemini-3.1-flash-lite-preview*"}})
++	_, target, err := h.getRequestDetails("gemini-3.1-flash-lite-preview-next")
++	if err != nil || target != "gemini-3.1-flash-lite-preview*" {
++		t.Fatalf("new registration ignored: %q, %v", target, err)
++	}
++	reg.UnregisterClient(id + "/new")
++	reg.SetModelQuotaExceeded(id, "gemini-3.1-flash-lite-*")
++	_, target, err = h.getRequestDetails("gemini-3.1-flash-lite-preview")
++	if err != nil || target != "gemini-3.1-flash-lite-*" {
++		t.Fatalf("cooldown changed model: %q, %v", target, err)
++	}
++	reg.UnregisterClient(id)
++	if _, _, err := h.getRequestDetails("gemini-3.1-flash-lite-preview"); err == nil {
++		t.Fatal("stale registration reused")
++	}
++}
++
++func TestAntigravityLongestPrefixExecution(t *testing.T) {
++	const target = "gemini-3.1-flash-lite"
++	const request = target + "-preview"
++	for _, mode := range []string{"execute", "count", "stream", "fallback-execute", "fallback-count", "fallback-stream"} {
++		t.Run(mode, func(t *testing.T) {
++			e := &interceptorCaptureExecutor{provider: "antigravity"}
++			e.stream = func(context.Context, *coreauth.Auth, coreexecutor.Request, coreexecutor.Options) (*coreexecutor.StreamResult, error) {
++				chunks := make(chan coreexecutor.StreamChunk, 1)
++				chunks <- coreexecutor.StreamChunk{Payload: []byte(`data: {"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}]}` + "\n\n")}
++				close(chunks)
++				return &coreexecutor.StreamResult{Chunks: chunks}, nil
++			}
++			alias := target + "-*"
++			if strings.HasPrefix(mode, "fallback-") {
++				alias = target
++				mode = strings.TrimPrefix(mode, "fallback-")
++			}
++			h := newInterceptorHandler(t, alias, e, &sdkconfig.SDKConfig{})
++			h.AuthManager.SetConfig(&config.Config{})
++			h.AuthManager.SetOAuthModelAlias(map[string][]config.OAuthModelAlias{"antigravity": {{Name: target, Alias: alias, Fork: true}}})
++			payload := []byte(`{"contents":[{"role":"user","parts":[{"text":"OK"}]}]}`)
++			ctx := context.Background()
++			switch mode {
++			case "execute":
++				_, _, err := h.ExecuteWithAuthManager(ctx, "gemini", request, payload, "")
++				if err != nil {
++					t.Fatal(err)
++				}
++			case "count":
++				_, _, err := h.ExecuteCountWithAuthManager(ctx, "gemini", request, payload, "")
++				if err != nil {
++					t.Fatal(err)
++				}
++			case "stream":
++				chunks, _, errors := h.ExecuteStreamWithAuthManager(ctx, "gemini", request, payload, "sse")
++				for range chunks {
++				}
++				for err := range errors {
++					if err != nil {
++						t.Fatal(err)
++					}
++				}
++			}
++			req, opts := e.captured()
++			if req.Model != target || opts.Metadata[coreexecutor.RequestedModelMetadataKey] != request {
++				t.Fatalf("lost route or original request: %q, %v", req.Model, opts.Metadata)
++			}
++		})
++	}
++}
++
++func TestAntigravityLongestPrefixManualAliases(t *testing.T) {
++	for _, tc := range []struct{ alias, request, target string }{
++		{"gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite-preview", "gemini-3.5-flash-lite"},
++		{"gemini-4-neon-*", "gemini-4-neon-preview", "gemini-4-neon-xhigh"},
++		{"claude-sonnet-5.5-*", "claude-sonnet-5.5-preview", "claude-sonnet-5-5-high"},
++	} {
++		t.Run(tc.request, func(t *testing.T) {
++			e := &interceptorCaptureExecutor{provider: "antigravity"}
++			h := newInterceptorHandler(t, tc.alias, e, &sdkconfig.SDKConfig{})
++			h.AuthManager.SetConfig(&config.Config{})
++			h.AuthManager.SetOAuthModelAlias(map[string][]config.OAuthModelAlias{
++				"antigravity": {{Name: tc.target, Alias: tc.alias, Fork: true}},
++			})
++			_, _, err := h.ExecuteWithAuthManager(context.Background(), "gemini", tc.request, []byte(`{}`), "")
++			if err != nil {
++				t.Fatal(err)
++			}
++			req, _ := e.captured()
++			if req.Model != tc.target {
++				t.Fatalf("manual alias lost: %q, want %q", req.Model, tc.target)
++			}
++		})
++	}
++}
++
++func TestAntigravityLongestPrefixFallback(t *testing.T) {
++	reg := registry.GetGlobalRegistry()
++	id := t.Name()
++	reg.RegisterClient(id, "antigravity", []*registry.ModelInfo{
++		{ID: "gemini-3.1-flash"}, {ID: "gemini-3.1-flash-lite"}, {ID: "claude-sonnet-5.5"},
++	})
++	t.Cleanup(func() { reg.UnregisterClient(id); reg.UnregisterClient(id + "/wildcard") })
++	h := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil))
++	for _, tc := range []struct{ request, target string }{
++		{"gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite"},
++		{"gemini-3.1-flash-lite-preview(high)", "gemini-3.1-flash-lite(high)"},
++		{"claude-sonnet-5.5-preview", "claude-sonnet-5.5"},
++	} {
++		_, target, err := h.getRequestDetails(tc.request)
++		if err != nil || target != tc.target {
++			t.Fatalf("fallback(%s)=%s, %v", tc.request, target, err)
++		}
++	}
++	// Explicit broad rules beat a longer inferred native prefix.
++	reg.RegisterClient(id+"/wildcard", "antigravity", []*registry.ModelInfo{{ID: "gemini-3.1-*"}})
++	_, target, err := h.getRequestDetails("gemini-3.1-flash-lite-preview")
++	if err != nil || target != "gemini-3.1-*" {
++		t.Fatalf("explicit wildcard lost: %s, %v", target, err)
++	}
++}
+diff --git a/sdk/api/handlers/handlers_routing.go b/sdk/api/handlers/handlers_routing.go
+index 25d8fda..09c879f 100644
+--- a/sdk/api/handlers/handlers_routing.go
++++ b/sdk/api/handlers/handlers_routing.go
+@@ -200,6 +200,15 @@ func (h *BaseAPIHandler) getRequestDetailsWithOptions(modelName string, allowIma
+ 	}
+ 
+ 	providers = RegisteredModelProviders(resolvedModelName, baseModel)
++	if len(providers) == 0 {
++		if target := antigravityModelPrefix(baseModel); target != "" {
++			resolvedModelName = target
++			if parsed.HasSuffix {
++				resolvedModelName += "(" + parsed.RawSuffix + ")"
++			}
++			providers = []string{"antigravity"}
++		}
++	}
+ 
+ 	if len(providers) == 0 {
+ 		// The client asked for a model this proxy cannot route. Report it as a request
+diff --git a/sdk/cliproxy/auth/conductor_execution.go b/sdk/cliproxy/auth/conductor_execution.go
+index 3295f4b..d118fc1 100644
+--- a/sdk/cliproxy/auth/conductor_execution.go
++++ b/sdk/cliproxy/auth/conductor_execution.go
+@@ -1495,6 +1495,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req
+ 			}
+ 			m.MarkResult(execCtx, result)
+ 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
++			attemptAliasResult = concreteWildcardResponseAlias(attemptAliasResult, opts)
+ 			rewriteForceMappedResponse(&resp, attemptAliasResult)
+ 			return resp, nil
+ 		}
+@@ -1802,6 +1803,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
+ 			}
+ 			m.MarkResult(execCtx, result)
+ 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
++			attemptAliasResult = concreteWildcardResponseAlias(attemptAliasResult, opts)
+ 			rewriteForceMappedResponse(&resp, attemptAliasResult)
+ 			return resp, nil
+ 		}
+@@ -2045,6 +2047,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
+ 		if selection != nil && aliasResult.ForceMapping && responseAlias != "" {
+ 			aliasResult.OriginalAlias = responseAlias
+ 		}
++		aliasResult = concreteWildcardResponseAlias(aliasResult, opts)
+ 		if len(models) == 0 {
+ 			if selection != nil {
+ 				homeExcludedAuthIDs[auth.ID] = struct{}{}
+diff --git a/sdk/cliproxy/auth/oauth_wildcard_response.go b/sdk/cliproxy/auth/oauth_wildcard_response.go
+new file mode 100644
+index 0000000..b531202
+--- /dev/null
++++ b/sdk/cliproxy/auth/oauth_wildcard_response.go
+@@ -0,0 +1,16 @@
++package auth
++
++import (
++	"strings"
++
++	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
++	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
++)
++
++// A wildcard is a routing rule, never a concrete response model name.
++func concreteWildcardResponseAlias(result OAuthModelAliasResult, opts cliproxyexecutor.Options) OAuthModelAliasResult {
++	if result.ForceMapping && strings.HasSuffix(thinking.ParseSuffix(result.OriginalAlias).ModelName, "*") {
++		result.OriginalAlias = requestedModelAliasFromOptions(opts, result.OriginalAlias)
++	}
++	return result
++}
+diff --git a/sdk/cliproxy/auth/oauth_wildcard_response_test.go b/sdk/cliproxy/auth/oauth_wildcard_response_test.go
+new file mode 100644
+index 0000000..e29105a
+--- /dev/null
++++ b/sdk/cliproxy/auth/oauth_wildcard_response_test.go
+@@ -0,0 +1,25 @@
++package auth
++
++import (
++	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
++	"testing"
++)
++
++func TestConcreteWildcardResponseAlias(t *testing.T) {
++	opts := cliproxyexecutor.Options{Metadata: map[string]any{cliproxyexecutor.RequestedModelMetadataKey: "gemini-3.1-flash-lite-preview"}}
++	for _, tc := range []struct {
++		alias string
++		force bool
++		want  string
++	}{
++		{"gemini-3.1-flash-lite-*", true, "gemini-3.1-flash-lite-preview"},
++		{"gemini-3.1-flash-lite-*(high)", true, "gemini-3.1-flash-lite-preview"},
++		{"gemini-3.1-flash-lite", true, "gemini-3.1-flash-lite"},
++		{"gemini-3.1-flash-lite-*", false, "gemini-3.1-flash-lite-*"},
++	} {
++		result := concreteWildcardResponseAlias(OAuthModelAliasResult{OriginalAlias: tc.alias, ForceMapping: tc.force, UpstreamModel: "target"}, opts)
++		if result.OriginalAlias != tc.want || result.UpstreamModel != "target" || result.ForceMapping != tc.force {
++			t.Fatalf("result = %+v, want alias %s", result, tc.want)
++		}
++	}
++}

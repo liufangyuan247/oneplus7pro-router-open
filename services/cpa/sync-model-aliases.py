@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/python
-"""Batch Gemini/Claude aliases from Antigravity using CPA's management API."""
+"""Maintain Gemini/Claude aliases via CPA's management API, with optional wildcard cleanup."""
 import argparse
 import copy
 import datetime as dt
@@ -36,8 +36,23 @@ def atomic(path, data):
     os.replace(temp, path)
 
 
-def plan(models, aliases):
-    """Add only unambiguous same-version aliases; never edit existing entries."""
+def wildcard_rule(name, aliases):
+    # Match the native resolver's scope; never remove exact routes it cannot infer.
+    if not re.fullmatch(r'(?:gemini|claude)-[a-z0-9][a-z0-9.-]*', name, re.IGNORECASE):
+        return None
+    matches = [x for x in aliases if x['alias'].endswith('*') and x['alias'].count('*') == 1
+               and len(x['alias']) > 1 and name.casefold().startswith(x['alias'][:-1].casefold())]
+    return max(matches, key=lambda x: len(x['alias']), default=None)
+
+
+def same_mapping(left, right):
+    def options(entry):
+        return {k: v for k, v in entry.items() if k != 'alias' and v not in ('', None, False)}
+    return options(left) == options(right)
+
+
+def plan(models, aliases, wildcard=False):
+    """Add unambiguous same-version aliases; optionally remove equivalent exact rules."""
     existing = {x['alias'].casefold() for x in aliases}
     native = {x['id'] for x in models if x.get('owned_by') == 'antigravity'
               and isinstance(x.get('id'), str) and x['id'].casefold() not in existing}
@@ -59,16 +74,30 @@ def plan(models, aliases):
                 candidates.setdefault(alias, []).append(name)
     added, ambiguous, preserved = [], {}, []
     for alias, targets in sorted(candidates.items()):
+        base = alias
+        if wildcard:
+            alias += '*'
         if alias.casefold() in existing:
             preserved.append(alias)
-        elif alias.casefold() in native_lookup:
+        elif base.casefold() in native_lookup:
             continue  # A real upstream model always keeps its own name.
         elif len(targets) != 1:
             ambiguous[alias] = targets
         else:
-            added.append({'name': targets[0], 'alias': alias, 'fork': True})
-    return {'added': added, 'ambiguous': ambiguous, 'preserved': preserved,
-            'merged': copy.deepcopy(aliases) + added}
+            entry = {'name': targets[0], 'alias': alias, 'fork': True}
+            rule = wildcard_rule(base, aliases) if wildcard else None
+            if rule is None or not same_mapping(entry, rule):
+                added.append(entry)
+    merged = copy.deepcopy(aliases) + added
+    removed = []
+    if wildcard:
+        for entry in aliases:
+            rule = wildcard_rule(entry['alias'], merged)
+            if '*' not in entry['alias'] and rule is not None and same_mapping(entry, rule):
+                removed.append(entry)
+        merged = [entry for entry in merged if entry not in removed]
+    return {'added': added, 'removed': removed, 'ambiguous': ambiguous, 'preserved': preserved,
+            'merged': merged}
 
 
 class API:
@@ -117,16 +146,17 @@ def normalized(entries):
 def synchronize(api, data, apply=False, sleep=time.sleep):
     before = api.aliases()
     aliases = before.get('antigravity') or []
-    result = plan(api.models(), aliases)
+    policy = read_json(data / 'model-alias-sync-policy.json', {})
+    result = plan(api.models(), aliases, wildcard=policy.get('wildcardAliases') is True)
     summary = {k: v for k, v in result.items() if k != 'merged'}
     summary['phase'] = 'preview' if not apply else 'unchanged'
-    if not apply or not result['added']:
+    if not apply or not (result['added'] or result['removed']):
         return summary
     config = api.config()
     if api.aliases() != before:
         raise RuntimeError('Aliases changed concurrently; no changes applied')
     backup = data / 'model-alias-backups' / (dt.datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex + '.json')
-    atomic(backup, {'provider': 'antigravity', 'previous': aliases, 'added': result['added']})
+    atomic(backup, {'provider': 'antigravity', 'previous': aliases, 'added': result['added'], 'removed': result['removed']})
     expected = normalized(result['merged'])
     try:
         # A lost PATCH response is reconciled by the following read.

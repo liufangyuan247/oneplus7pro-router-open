@@ -37,6 +37,53 @@ class FakeAPI:
 
 
 class Tests(unittest.TestCase):
+    def test_cleanup_does_not_remove_routes_outside_native_inference_scope(self):
+        for name in ('gpt-custom','tenant/gemini-custom','gemini-invalid/name'):
+            exact={'name':'target','alias':name,'fork':True}
+            rule={**exact,'alias':name+'*'}
+            self.assertEqual(m.plan([], [exact,rule],wildcard=True)['merged'],[exact,rule])
+    def test_wildcard_mode_replaces_redundant_exact_aliases(self):
+        exact={'name':'gemini-4-neon-xhigh','alias':'gemini-4-neon','fork':True}
+        result=m.plan([model('gemini-4-neon-xhigh'),model(exact['alias'])],[exact],wildcard=True)
+        self.assertEqual(result['removed'],[exact])
+        self.assertEqual(result['merged'],[{'name':exact['name'],'alias':'gemini-4-neon*','fork':True}])
+    def test_different_targets_and_options_keep_exact_exceptions(self):
+        wildcard={'name':'gemini-4-neon-xhigh','alias':'gemini-4-neon*','fork':True}
+        for options in ({'name':'different'}, {'force-mapping':True}, {'display-name':'Mine'}, {'fork':False}):
+            exact={**wildcard,'alias':'gemini-4-neon',**options}
+            result=m.plan([model('gemini-4-neon-xhigh')],[exact,wildcard],wildcard=True)
+            self.assertIn(exact,result['merged']);self.assertFalse(result['removed'])
+    def test_cleanup_uses_longest_rule_and_preserves_manual_wildcards(self):
+        broad={'name':'other','alias':'gemini-*','fork':True}
+        precise={'name':'target','alias':'gemini-3.1-flash*','fork':True}
+        exact={'name':'target','alias':'gemini-3.1-flash-lite','fork':True}
+        result=m.plan([], [broad,precise,exact],wildcard=True)
+        self.assertEqual(result['removed'],[exact]);self.assertEqual(result['merged'],[broad,precise])
+    def test_wildcard_mode_is_idempotent_without_readding_exact_names(self):
+        models=[model('gemini-4-neon-xhigh')]
+        first=m.plan(models,[],wildcard=True)
+        second=m.plan(models+[model(x['alias']) for x in first['merged']],first['merged'],wildcard=True)
+        self.assertFalse(second['added']);self.assertFalse(second['removed'])
+    def test_cleanup_only_batch_is_applied_and_backed_up(self):
+        api=FakeAPI()
+        exact={'name':'target','alias':'gemini-custom','fork':True}
+        rule={**exact,'alias':'gemini-custom*'}
+        api.entries['antigravity']=[exact,rule]
+        api.native=[]
+        with tempfile.TemporaryDirectory() as root:
+            data=Path(root);m.atomic(data/'model-alias-sync-policy.json',{'wildcardAliases':True})
+            result=m.synchronize(api,data,True)
+            self.assertEqual(result['phase'],'applied');self.assertEqual(result['removed'],[exact])
+            backup=json.loads(next((data/'model-alias-backups').iterdir()).read_text())
+            self.assertEqual(backup['previous'],[exact,rule])
+        self.assertEqual(api.entries['antigravity'],[rule])
+    def test_failed_wildcard_migration_restores_exact_aliases(self):
+        api=FakeAPI();exact={'name':'gemini-4-neon-xhigh','alias':'gemini-4-neon','fork':True}
+        api.entries['antigravity']=[exact];api.visible=False
+        with tempfile.TemporaryDirectory() as root:
+            data=Path(root);m.atomic(data/'model-alias-sync-policy.json',{'wildcardAliases':True})
+            with self.assertRaisesRegex(RuntimeError,'catalog'):m.synchronize(api,data,True,sleep=lambda _:None)
+        self.assertEqual(api.entries['antigravity'],[exact])
     def test_batch_current_models(self):
         data=[model(x) for x in ['gemini-4-neon-xhigh','gemini-4-argon-high','gemini-4-hydrogen-xhigh','gemini-3.8-flash-high','gemini-3.8-flash-tiered','gemini-3.1-flash-lite']]
         self.assertEqual({x['alias'] for x in m.plan(data,[])['added']},

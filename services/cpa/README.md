@@ -57,21 +57,26 @@ protection loop.
 - `sync-model-aliases.py`: previews or batch-adds unambiguous Gemini and Claude aliases
   through CPA's official management API. This replaces the older one-model
   helper for routine alias maintenance; see [automatic aliases](MODEL-ALIASES.md).
+- `patches/0001-antigravity-longest-model-prefix.patch`: resolves unknown Gemini
+  and Claude request names using configured wildcard aliases, then the longest
+  registered Antigravity prefix, after exact routing. Regression-tested by the Android
+  builder on each upgrade; see [matching rules](MODEL-ALIASES.md).
 
 Re-running `install-cpa.sh` preserves an existing `config.yaml`, account files
 and keys. It only replaces the executable and regenerates credentials when
 they are absent or match the rejected weak bootstrap value.
 
-The current verified Android build is `v8.1.2-op7.1`, based on upstream
+The current verified Android build is `v8.1.2-op7.2`, based on upstream
 `v8.1.2` (`85225381d89915595598ed13766cd79890c03a84`). Its public build
-manifest is `build-info.v8.1.2-op7.1.json`; the only local compatibility change
-remains the Android `anet` replacement. The matching deployed official
+manifest is `build-info.v8.1.2-op7.2.json`; local changes are the Android `anet`
+replacement and the model-prefix routing patch documented above. The deployed official
 Management Center page is `v1.29.1`, SHA256
 `30df9503402af03e04affb55920458c13139a07757c8428fc845299876d19c43`.
-This update includes upstream Antigravity routing, thinking-level and tool-call
-continuation fixes. Native Responses, Messages and Gemini streaming requests
-passed after deployment. Existing settings and eight model aliases were
-preserved; first startup added the upstream `server.server-id` instance field.
+The model-prefix update was tested on an isolated listener before deployment,
+including exact/wildcard/fallback precedence and complete native Gemini streams.
+Wildcard maintenance replaces nine equivalent exact aliases with nine patterns;
+existing bare names remain routable. Other configuration and provider aliases
+are preserved. No additional resident proxy or polling loop is installed.
 
 ## OpenAI API credits before Codex subscription usage
 

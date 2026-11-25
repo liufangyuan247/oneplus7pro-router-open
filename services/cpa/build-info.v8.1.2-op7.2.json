@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "service": "cpa",
+  "product": "CLIProxyAPI",
+  "customVersion": "v8.1.2-op7.2",
+  "upstreamVersion": "v8.1.2",
+  "upstreamCommit": "85225381d89915595598ed13766cd79890c03a84",
+  "upstreamRepository": "router-for-me/CLIProxyAPI",
+  "variant": "op7.2",
+  "buildDate": "2026-11-25T06:31:57Z",
+  "platform": "android/arm64",
+  "sha256": "72583e010c844327c93a4e1684d162a66dce005a6cdf0594ffc45115d01f206d",
+  "patches": [
+    "anet-android-go1.26-compatibility",
+    "antigravity-longest-model-prefix"
+  ],
+  "modelPrefixPatchSha256": "8e54a3459a7b3e5591d400c54ddcaf3fa5162c15c3bce2f00bebb94f2840af68"
+}
