@@ -12,6 +12,7 @@ import {
 import { BrowserScreenControl } from "./web-screen";
 import { SubscriptionRelay } from "./subscription-relay";
 import { PairdropSettings } from "./pairdrop-settings";
+import { TailscaleUpgrade } from "./tailscale-upgrade";
 import {
   isTab,
   ModuleContextBar,
@@ -110,6 +111,17 @@ type Snapshot = {
     RxBps: number;
     TxBps: number;
   }[];
+  trafficAccounting?: {
+    available: boolean;
+    epoch: string;
+    sampledAt: number;
+    wan: string;
+    lan: string;
+    uploadBytes: number;
+    downloadBytes: number;
+    uploadBps: number;
+    downloadBps: number;
+  };
   clients: {
     IP: string;
     MAC: string;
@@ -121,6 +133,7 @@ type Snapshot = {
     StaticLease: boolean;
     StaticIP: string;
     CustomName?: boolean;
+    TrafficAvailable?: boolean;
     RxBytes?: number;
     TxBytes?: number;
     RxBps?: number;
@@ -1160,7 +1173,6 @@ export default function Home() {
 
 function Login({ onSuccess }: { onSuccess: () => void }) {
   const [password, setPassword] = useState("");
-  const [remember, setRemember] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const submit = async (event: FormEvent) => {
@@ -1171,7 +1183,7 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
       const r = await fetch("/api/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password, remember }),
+        body: JSON.stringify({ password }),
       });
       if (!r.ok) {
         const b = (await r.json()) as { error?: string };
@@ -1208,16 +1220,8 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="输入初始管理员密码"
+              placeholder="输入管理员密码"
             />
-          </label>
-          <label className="remember-login">
-            <input
-              type="checkbox"
-              checked={remember}
-              onChange={(e) => setRemember(e.target.checked)}
-            />
-            <span>记住密码（长期有效）</span>
           </label>
           {error && <p className="form-error">{error}</p>}
           <button disabled={busy} type="submit">
@@ -1225,7 +1229,7 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
           </button>
         </form>
         <small className="login-hint">
-          勾选后持续保持登录，主动退出前不会失效；不保存明文密码
+          登录最长有效 8 小时；路由手机访问 127.0.0.1 可本机恢复
         </small>
       </section>
     </main>
@@ -2642,6 +2646,26 @@ function Clients({
         </article>
           </div>
 
+          <article className="panel client-traffic-card">
+            <header className="traffic-card-header">
+              <div><p className="eyebrow">路由器本机进程 · IPv4</p><h3>本机 WAN 连接</h3></div>
+              <span className="domain-pill">{data.trafficAccounting?.available ? data.trafficAccounting.wan : "统计暂不可用"}</span>
+            </header>
+            <div className="traffic-metric-grid">
+              <div className="metric-box">
+                <small>本机连接下载</small>
+                <strong className="rate-val wan-down">{data.trafficAccounting?.available ? `↓ ${rate(data.trafficAccounting.downloadBps)}` : "—"}</strong>
+                <span>累计下载：{bytes(data.trafficAccounting?.downloadBytes || 0)}</span>
+              </div>
+              <div className="metric-box">
+                <small>本机连接上传</small>
+                <strong className="rate-val wan-up">{data.trafficAccounting?.available ? `↑ ${rate(data.trafficAccounting.uploadBps)}` : "—"}</strong>
+                <span>累计上传：{bytes(data.trafficAccounting?.uploadBytes || 0)}</span>
+              </div>
+            </div>
+            <p className="safe-note">包括本机下载服务，以及 Mihomo / Tailscale 代设备建立的外网连接；这部分已包含在 WAN 总量中，与设备流量存在重叠，请勿相加。累计量从内核计数器启用或重置后开始计算。</p>
+          </article>
+
           {/* WAN 与 LAN 实时吞吐趋势折线图 */}
           <article className="panel history-panel client-chart-panel">
         <div className="panel-title">
@@ -2863,6 +2887,7 @@ function Clients({
             </thead>
             <tbody>
               {filteredClients.map((client) => {
+                const measured = client.TrafficAvailable !== false;
                 const busy = pendingMac === client.MAC;
                 const editing = editingMac === client.MAC;
                 const isDownActive = (client.TxBps || 0) > 1000;
@@ -2881,6 +2906,7 @@ function Clients({
                           </span>
                           <div>
                             <strong>{client.Hostname || "未知设备"}</strong>
+                            <small className="client-accounting-scope">{client.Source.includes("AP 桥接") ? "AP 下游 · 独立 IP" : "按本机 IP 统计"}{!measured ? " · 统计暂不可用" : ""}</small>
                           </div>
                         </div>
                       </td>
@@ -2891,7 +2917,7 @@ function Clients({
                           title="局域网下载速率 (路由器发给此设备)"
                         >
                           <span className="dir-arrow">↓</span>
-                          {rate(client.TxBps || 0)}
+                          {measured ? rate(client.TxBps || 0) : "—"}
                         </span>
                       </td>
                       <td data-label="实时上传">
@@ -2900,7 +2926,7 @@ function Clients({
                           title="局域网上传速率 (此设备发给路由器)"
                         >
                           <span className="dir-arrow">↑</span>
-                          {rate(client.RxBps || 0)}
+                          {measured ? rate(client.RxBps || 0) : "—"}
                         </span>
                       </td>
                       <td data-label="累计下载">
@@ -2909,7 +2935,7 @@ function Clients({
                           title="局域网累计下载流量"
                         >
                           <span className="dir-arrow">↓</span>
-                          {bytes(client.TxBytes || 0)}
+                          {measured ? bytes(client.TxBytes || 0) : "—"}
                         </span>
                       </td>
                       <td data-label="累计上传">
@@ -2918,7 +2944,7 @@ function Clients({
                           title="局域网累计上传流量"
                         >
                           <span className="dir-arrow">↑</span>
-                          {bytes(client.RxBytes || 0)}
+                          {measured ? bytes(client.RxBytes || 0) : "—"}
                         </span>
                       </td>
                       <td data-label="MAC 地址" className="mono">
@@ -3088,7 +3114,7 @@ function Clients({
         )}
           </article>
           <p className="safe-note">
-            列表只统计 LAN 网口 eth1 / 192.168.2.0/24，已排除光猫上联与路由器自身地址。设备流量是其通过软路由转发的上下行流量。
+            按 LAN 侧 IPv4 地址独立计数，覆盖直连与代理流量，也包含设备访问路由器服务的流量。Tenda 等桥接 / 中继设备这一行仅统计其本机 IP，下游设备分别统计，不重复汇总。未经过路由器的同 AP 互传及 IPv6 不在此统计范围。累计量从计数器启用或重置后开始；采样过期会显示“—”。
           </p>
         </>
       )}
@@ -5483,7 +5509,7 @@ function Services({
       path = "/#/dashboard";
     }
     window.open(
-      `${location.protocol}//${location.hostname}${service.webUrl}${path}`,
+      `http://${location.hostname}${service.webUrl}${path}`,
       "_blank",
       "noopener",
     );
@@ -5516,7 +5542,7 @@ function Services({
         {managedUpdateCount > 0 && <span>{managedUpdateCount} 个应用由自动更新器处理新版</span>}
         <span>{data.aria2.online ? `Aria2 ${data.aria2.numActive} 项活动` : "Aria2 离线"}</span>
       </ModuleContextBar>
-      {section === "tailscale" && <TailscaleService setNotice={setNotice} />}
+      {section === "tailscale" && <><TailscaleService setNotice={setNotice} /><TailscaleUpgrade service={data.services.find(s=>s.Name==="tailscale")} onUpdated={()=>void refresh(true)} demo={auth==="demo"} standalone /></>}
       {section === "aria2" && <Aria2Monitor data={data} history={history} />}
       {section === "all" && (
         <>
@@ -5637,7 +5663,7 @@ function Services({
                       设置
                     </button>
                   )}
-                  {service.canUpgrade && service.upgradable && (
+                  {service.Name !== "tailscale" && service.canUpgrade && service.upgradable && (
                     <button
                       type="button"
                       className="service-upgrade-btn"
@@ -5693,6 +5719,7 @@ function Services({
                     </>
                   )}
                 </div>
+                {service.Name === "tailscale" && <TailscaleUpgrade service={service} onUpdated={()=>void refresh(true)} demo={auth==="demo"} />}
               </article>
             ))}
           </div>

@@ -220,7 +220,61 @@ func TestRelayQRAndMetadataNodes(t *testing.T) {
 	if err := s.saveSubscriptionStore(loaded); err != nil {
 		t.Fatal(err)
 	}
-	if fetchRelay(s, path).Code != 503 {
-		t.Fatal("stale cache for edited URL must not be served")
+	if response := fetchRelay(s, path); response.Code != 200 || !bytes.Equal(response.Body.Bytes(), original) {
+		t.Fatal("editing the source URL must preserve the original relay snapshot")
+	}
+}
+
+func TestRelayKeepsLastSnapshotAndCapabilityAcrossSourceEdits(t *testing.T) {
+	var upstreamRequests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamRequests.Add(1)
+		http.Error(w, "provider must not be contacted", http.StatusGone)
+	}))
+	defer upstream.Close()
+	s := &Server{data: t.TempDir(), subscriptionUpdater: func(SubscriptionRecord, bool, bool) ([]byte, error) {
+		t.Error("editing or reading a relay must not invoke the updater")
+		return nil, nil
+	}}
+	item := testSubscriptionRecord("persistent", "Example", upstream.URL+"/old", true)
+	if err := s.saveSubscriptionStore(SubscriptionStore{Items: []SubscriptionRecord{item}}); err != nil {
+		t.Fatal(err)
+	}
+	cachePath := s.subscriptionCachePath(item.ID)
+	writeTestFile(t, cachePath, testSubscriptionYAML)
+	path := responseRelayPath(t, relayManagement(t, s, item.ID, "enable"))
+	edit := httptest.NewRecorder()
+	s.mihomoSubscriptionsV2(edit, httptest.NewRequest(http.MethodPatch, "/api/mihomo/subscriptions", strings.NewReader(
+		`{"id":"persistent","action":"edit","url":"`+upstream.URL+`/new"}`)))
+	if edit.Code != http.StatusOK {
+		t.Fatalf("edit status=%d body=%s", edit.Code, edit.Body.String())
+	}
+	for i := 0; i < 4; i++ {
+		if response := fetchRelay(s, path); response.Code != http.StatusOK || response.Body.String() != testSubscriptionYAML {
+			t.Fatal("existing relay URL must keep returning the last saved document")
+		}
+	}
+	management := relayManagement(t, s, item.ID, "enable")
+	if responseRelayPath(t, management) != path {
+		t.Fatal("enabling the relay after a source edit must preserve its capability")
+	}
+	var state struct {
+		Cached bool `json:"cached"`
+	}
+	if err := json.Unmarshal(management.Body.Bytes(), &state); err != nil || !state.Cached {
+		t.Fatal("relay management must report the available snapshot independently of source freshness")
+	}
+	loaded, err := s.loadSubscriptionStore()
+	if err != nil || loaded.Items[0].URL != upstream.URL+"/new" || loaded.Items[0].CachedURL != item.CachedURL {
+		t.Fatal("relay must not relabel an old snapshot as downloaded from the new source")
+	}
+	if upstreamRequests.Load() != 0 {
+		t.Fatal("relay contacted the provider")
+	}
+	// A later successful local replacement is immediately visible at the same URL.
+	replacement := strings.ReplaceAll(testSubscriptionYAML, "JP Block", "Updated JP")
+	writeTestFile(t, cachePath, replacement)
+	if response := fetchRelay(&Server{data: s.data}, path); response.Code != http.StatusOK || response.Body.String() != replacement {
+		t.Fatal("persistent relay must follow a replaced snapshot after a restart")
 	}
 }

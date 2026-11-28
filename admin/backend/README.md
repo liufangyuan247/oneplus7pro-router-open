@@ -4,6 +4,11 @@ Local-only All-in-One management console for the rooted OnePlus 7 Pro router
 appliance. The Go backend runs as the Termux application UID under the existing
 runit supervisor and serves the statically exported dashboard on TCP 9090.
 
+Password sessions expire after eight hours. The optional HTTPS deployment adds
+Router Admin on 9443 and an authenticated StudioOS gateway on 8443 while keeping
+strict loopback recovery. See [MANAGEMENT-SECURITY.md](MANAGEMENT-SECURITY.md) for
+configuration, certificate trust, Runner compatibility and rollback.
+
 The console provides authenticated live monitoring for CPU, memory, thermal
 zones, battery/PD, interfaces, clients, storage, USB and runit services. Service
 actions use a fixed allowlist. Network settings are saved as a non-applied draft
@@ -61,8 +66,10 @@ Each subscription card also offers **订阅中转** for Clash / Mihomo clients.
 Enable it to get a persistent URL and a locally generated QR code. Public
 `GET /sub/<id>/<random-token>/<subscription-name>.yaml` requests read only that subscription's local
 node cache. They never download the provider URL, including when the provider
-link has expired or the cache is unavailable. Changing the source URL makes an
-old unmatched cache unavailable until the owner explicitly refreshes it.
+link has expired or the cache is unavailable. Changing the source URL or a failed
+refresh does not invalidate the relay: it continues to serve the last saved
+document until a successful update replaces it. Router activation still requires
+a cache matching the configured source URL.
 The response body is the original cached subscription document, byte for byte,
 including all nodes, groups, rules, DNS, comments and provider definitions. No
 client routing configuration is regenerated. The profile title and UTF-8 download
@@ -95,9 +102,28 @@ supervisor state without polling peers or the Tailscale cloud on each dashboard
 refresh. Start/stop/restart and logs use the same private Root helper.
 The existing hourly update checker and **检查更新** button compare the installed
 version with `tailscale/tailscale`'s latest official stable GitHub release.
-Updates are detection-only: the generic single-binary updater must not replace
-this Root installation, which requires matching `tailscale` and `tailscaled`
-binaries and subnet-route validation.
+The dedicated Root updater supports one-click upgrades, persistent progress and
+rollback. It replaces matching `tailscale` and `tailscaled` binaries from the
+official stable ARM64 archive after SHA256 and executable validation. A stopped,
+consistent state backup allows recovery of both programs and login state if
+identity, online status, versions or subnet routes fail verification. The
+generic single-binary updater never handles this service.
+
+**自动安装与维护记录** exposes optional automatic installation (off by default,
+04:00–04:59 Beijing time). The existing hourly checker initiates work only after
+the stable release has been published for 24 hours; remote management, active
+traffic or a previously failed target defer installation. The detached worker
+continues after page reload or a temporary Tailscale disconnect. Native Root
+recovery also works without Python, Termux, the dashboard or Internet access.
+
+`GET/PUT /api/services/tailscale-upgrade` reads task progress or saves
+`{"enabled":false,"hour":4}`. Existing service upgrade/rollback POST endpoints
+return HTTP 202 with a task for Tailscale. Install the Root helpers first using
+[the updater instructions](../../android/router-stack/TAILSCALE-UPDATES.md), then
+run `deploy-tailscale-updater.sh <binary-sha256> <web-archive-sha256>` against
+`~/.stage/tailscale-admin/{router-admin,web.tar.gz}`. The deployer backs up and
+health-checks Router Admin, checks subscription-cache hashes and restores the
+old admin on failure.
 
 Runtime paths:
 

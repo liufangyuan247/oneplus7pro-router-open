@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,6 +21,25 @@ const subscriptionRelayPrefix = "/sub/"
 
 func relayPath(item SubscriptionRecord) string {
 	return subscriptionRelayPrefix + item.ID + "/" + item.RelayToken + "/" + url.PathEscape(relayFilename(item.Name))
+}
+
+// Admin TLS must not change copied capabilities to a private-CA endpoint that
+// existing Clash clients cannot trust. Keep their original download transport.
+func relayDownloadURL(r *http.Request, path string) string {
+	if path == "" {
+		return ""
+	}
+	if os.Getenv("ROUTER_ADMIN_HTTPS_LISTEN") != "" {
+		_, port, err := net.SplitHostPort(env("ROUTER_ADMIN_LISTEN", defaultListen))
+		if err == nil {
+			return "http://" + net.JoinHostPort(requestHostname(r), port) + path
+		}
+	}
+	scheme := "http"
+	if r.TLS != nil || r.URL.Query().Get("scheme") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host + path
 }
 
 func relayTitle(name string) string {
@@ -68,9 +88,11 @@ func (s *Server) mihomoSubscriptionRelay(w http.ResponseWriter, r *http.Request)
 			continue
 		}
 		if action == "enable" || action == "rotate" {
+			// Relay availability belongs to the saved snapshot, not its upstream
+			// URL. Editing a provider URL must not revoke an existing local link.
 			// Enabling never downloads anything, including when the cache is absent.
-			if item.CachedURL != item.URL || !fileExistsNonEmpty(s.subscriptionCachePath(id)) {
-				jsonOut(w, http.StatusConflict, map[string]string{"error": "没有与当前订阅匹配的节点缓存，未请求订阅源"})
+			if !fileExistsNonEmpty(s.subscriptionCachePath(id)) {
+				jsonOut(w, http.StatusConflict, map[string]string{"error": "没有可用的本地订阅缓存，未请求订阅源"})
 				return
 			}
 			if _, err := relayConfig(s.subscriptionCachePath(id)); err != nil {
@@ -104,11 +126,7 @@ func (s *Server) mihomoSubscriptionRelay(w http.ResponseWriter, r *http.Request)
 				jsonOut(w, http.StatusConflict, map[string]string{"error": "请先开启订阅中转"})
 				return
 			}
-			scheme := "http"
-			if r.TLS != nil || r.URL.Query().Get("scheme") == "https" {
-				scheme = "https"
-			}
-			png, err := qrcode.Encode(scheme+"://"+r.Host+path, qrcode.Medium, 320)
+			png, err := qrcode.Encode(relayDownloadURL(r, path), qrcode.Medium, 320)
 			if err != nil {
 				jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "二维码生成失败"})
 				return
@@ -117,7 +135,7 @@ func (s *Server) mihomoSubscriptionRelay(w http.ResponseWriter, r *http.Request)
 			_, _ = w.Write(png)
 			return
 		}
-		jsonOut(w, http.StatusOK, map[string]any{"enabled": path != "", "path": path, "name": item.Name, "cached": item.CachedURL == item.URL && fileExistsNonEmpty(s.subscriptionCachePath(id))})
+		jsonOut(w, http.StatusOK, map[string]any{"enabled": path != "", "path": path, "url": relayDownloadURL(r, path), "name": item.Name, "cached": fileExistsNonEmpty(s.subscriptionCachePath(id))})
 		return
 	}
 	jsonOut(w, http.StatusNotFound, map[string]string{"error": "订阅不存在"})
@@ -161,11 +179,9 @@ func (s *Server) subscriptionRelay(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if selected.CachedURL != selected.URL {
-		s.subscriptionMu.Unlock()
-		http.Error(w, "local cache does not match current subscription; upstream was not requested", http.StatusServiceUnavailable)
-		return
-	}
+	// Keep serving the last saved document while the provider address changes
+	// or a refresh fails. The cache's source URL still governs router activation;
+	// the relay itself only exposes an explicitly enabled local snapshot.
 	config, err := relayConfig(s.subscriptionCachePath(selected.ID))
 	name := selected.Name
 	s.subscriptionMu.Unlock()

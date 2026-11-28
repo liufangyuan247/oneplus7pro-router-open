@@ -69,7 +69,7 @@ start_daemon() {
   chmod 600 "$ENABLED"
   if ! supervisor_alive; then
     rm -f "$SUPERVISOR_PIDFILE"
-    /system/bin/sh "$SERVICE"
+    /system/bin/sh "$SERVICE" 9>&-
   fi
   attempt=0
   while [ "$attempt" -lt 25 ]; do
@@ -137,7 +137,7 @@ login_start() {
     --accept-routes=false \
     --advertise-routes="$SUBNET" \
     --snat-subnet-routes=true \
-    $force_flag > "$LOGIN_LOG" 2>&1 &
+    $force_flag > "$LOGIN_LOG" 2>&1 9>&- &
   echo $! > "$LOGIN_PID"
   chmod 600 "$LOGIN_PID"
 
@@ -240,7 +240,21 @@ status() {
   trap - EXIT INT TERM
 }
 
-case "${1:-status}" in
+action="${1:-status}"
+case "$action" in
+  start|stop|restart|login|reauth)
+    if [ -x "$BIN/tailscale-upgrade-recover" ]; then
+      /system/bin/sh "$BIN/tailscale-upgrade-recover" tick
+    fi
+    mkdir -p "$BASE/updates"
+    exec 9>"$BASE/updates/worker.lock"
+    if ! /system/bin/flock -n 9 9>&9; then
+      echo 'Tailscale 正在升级，请等待后台任务结束' >&2
+      exit 1
+    fi
+    ;;
+esac
+case "$action" in
   status) status ;;
   service-status) service_status ;;
   version) "$TS" version ;;
@@ -250,5 +264,7 @@ case "${1:-status}" in
   restart) restart_daemon; log_control 'service restarted'; status ;;
   login) login_start 0 ;;
   reauth) login_start 1 ;;
+  upgrade-start-daemon) start_daemon ;;
+  upgrade-stop-daemon) stop_daemon ;;
   *) echo 'usage: tailscale-control {status|service-status|version|logs|start|stop|restart|login|reauth}' >&2; exit 2 ;;
 esac

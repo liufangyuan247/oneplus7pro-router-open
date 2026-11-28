@@ -55,6 +55,7 @@ export ROUTER_PREFIX='$PREFIX'
 export ROUTER_ADMIN_WEB='$ADMIN/web'
 export ROUTER_ADMIN_LISTEN='0.0.0.0:9090'
 export ROUTER_SCRCPY_SERVER='$REMOTE/scrcpy-server-v3.3.1'
+[ ! -f '$DATA/admin/management.env' ] || . '$DATA/admin/management.env'
 exec '$PREFIX/bin/router-admin'
 EOF
 

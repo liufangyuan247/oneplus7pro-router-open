@@ -449,3 +449,6 @@ button { font:inherit; }
 .service-category-summary{display:flex;flex-wrap:wrap;gap:8px 16px;margin:0 0 12px;color:#9db3bf;font-size:11px}
 .service-category-summary span{color:#7e98a5}
 .service-empty{padding:24px;color:#7e98a5;text-align:center}
+.client-accounting-scope{display:block;color:#7893a3;font-size:10px;font-weight:400;margin-top:4px}
+
+.tailscale-upgrade{border-top:1px solid var(--line);padding-top:12px;margin-top:12px;font-size:11px;line-height:1.65;min-width:0}.tailscale-upgrade.standalone{padding:18px;margin:0 0 14px}.tailscale-upgrade summary{color:#b8d7e3;font-weight:600;cursor:pointer}.tailscale-upgrade p,.tailscale-upgrade small{color:var(--muted);font-size:10px;margin:10px 0 0;overflow-wrap:anywhere}.tailscale-upgrade label{display:inline-flex;align-items:center;gap:6px;color:#a1b9c6;flex-wrap:wrap}.tailscale-upgrade input[type=checkbox]{accent-color:var(--cyan);width:15px;height:15px}.tailscale-upgrade button,.tailscale-upgrade select{border:1px solid #294b5a;background:#102b37;color:#b4d1dc;border-radius:8px;padding:6px 10px;font:inherit;min-height:34px;max-width:100%}.tailscale-upgrade button{cursor:pointer}.tailscale-upgrade button:disabled{opacity:.45;cursor:wait}.tailscale-upgrade button:focus-visible,.tailscale-upgrade select:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}

@@ -166,6 +166,7 @@ func TestServiceUpdatesAPI(t *testing.T) {
 	serviceUpdatesMu.Unlock()
 
 	req := httptest.NewRequest("GET", "/api/services/updates", nil)
+	req.Host = "127.0.0.1:9090"
 	req.RemoteAddr = "127.0.0.1:12345"
 	w := httptest.NewRecorder()
 

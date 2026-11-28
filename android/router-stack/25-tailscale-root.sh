@@ -95,6 +95,13 @@ done
 
 log_supervisor "supervisor started pid=$$"
 while :; do
+  if [ -x "$BIN/tailscale-upgrade-recover" ]; then
+    if ! /system/bin/sh "$BIN/tailscale-upgrade-recover" tick; then
+      log_supervisor 'upgrade recovery incomplete; deferring daemon start'
+      sleep 5
+      continue
+    fi
+  fi
   if [ -f "$BASE/enabled" ] && [ -x "$BIN/tailscaled" ]; then
     sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
     sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null 2>&1 || true

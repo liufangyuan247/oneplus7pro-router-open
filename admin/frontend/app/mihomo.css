@@ -383,7 +383,7 @@
   background: #0c2431;
   font-weight: 600;
   font-size: 8px;
-  text-transform: uppercase;
+  text-transform: none;
   letter-spacing: .5px;
   white-space: nowrap;
   border-bottom: 1px solid #1a3c4c;

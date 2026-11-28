@@ -38,8 +38,7 @@ const (
 	defaultListen          = "0.0.0.0:9090"
 	defaultHome            = "/data/data/com.termux/files/home"
 	defaultPrefix          = "/data/data/com.termux/files/usr"
-	defaultSessionTTL      = 24 * time.Hour
-	rememberedCookieTTL    = 400 * 24 * time.Hour
+	defaultSessionTTL      = 8 * time.Hour
 	mihomoController       = "http://127.0.0.1:9091"
 	mihomoDashboardPrefix  = "/mihomo-dashboard/"
 	mihomoAPIPrefix        = "/mihomo-api/"
@@ -101,8 +100,7 @@ type mihomoRawConnection struct {
 }
 
 type authSession struct {
-	Expires    time.Time `json:"expires"`
-	Persistent bool      `json:"persistent,omitempty"`
+	Expires time.Time `json:"expires"`
 }
 
 type Server struct {
@@ -114,6 +112,7 @@ type Server struct {
 	autoUpdateFailures                 map[string]time.Time
 	clientPolicyMu                     sync.Mutex
 	sessions                           map[string]authSession
+	loginAttempts                      map[string]loginAttempt
 	lastCPU                            cpuCounters
 	lastCoreCPU                        map[int]cpuCounters
 	netSamples                         []timedNetSample
@@ -123,6 +122,7 @@ type Server struct {
 	clientTrafficStats                 map[string]netCounter
 	clientTrafficRates                 map[string]netRate
 	clientTrafficSamples               []timedClientSample
+	trafficAccounting                  TrafficAccounting
 	lastUSBInputWatts                  float64
 	lastUSBInputAt                     time.Time
 	lastChargeCounter                  int64
@@ -215,21 +215,22 @@ const (
 )
 
 type Snapshot struct {
-	Time         string               `json:"time"`
-	TrustedLocal bool                 `json:"trustedLocal"`
-	Device       DeviceInfo           `json:"device"`
-	CPU          CPUInfo              `json:"cpu"`
-	Memory       MemoryInfo           `json:"memory"`
-	Power        PowerInfo            `json:"power"`
-	Thermals     []ThermalInfo        `json:"thermals"`
-	Interfaces   []InterfaceInfo      `json:"interfaces"`
-	Clients      []ClientInfo         `json:"clients"`
-	Services     []ServiceInfo        `json:"services"`
-	Aria2        Aria2Info            `json:"aria2"`
-	Storage      []StorageInfo        `json:"storage"`
-	USB          []USBInfo            `json:"usb"`
-	NetworkDraft NetworkDraft         `json:"networkDraft"`
-	History      []MetricHistoryPoint `json:"history"`
+	Time              string               `json:"time"`
+	TrustedLocal      bool                 `json:"trustedLocal"`
+	Device            DeviceInfo           `json:"device"`
+	CPU               CPUInfo              `json:"cpu"`
+	Memory            MemoryInfo           `json:"memory"`
+	Power             PowerInfo            `json:"power"`
+	Thermals          []ThermalInfo        `json:"thermals"`
+	Interfaces        []InterfaceInfo      `json:"interfaces"`
+	Clients           []ClientInfo         `json:"clients"`
+	TrafficAccounting TrafficAccounting    `json:"trafficAccounting"`
+	Services          []ServiceInfo        `json:"services"`
+	Aria2             Aria2Info            `json:"aria2"`
+	Storage           []StorageInfo        `json:"storage"`
+	USB               []USBInfo            `json:"usb"`
+	NetworkDraft      NetworkDraft         `json:"networkDraft"`
+	History           []MetricHistoryPoint `json:"history"`
 }
 
 type MetricHistoryPoint struct {
@@ -318,6 +319,7 @@ type ClientInfo struct {
 	Expires                                     int64
 	StaticLease                                 bool
 	StaticIP                                    string
+	TrafficAvailable                            bool
 	CustomName                                  bool
 	RxBytes, TxBytes                            uint64
 	RxBps, TxBps                                float64
@@ -539,10 +541,10 @@ func main() {
 	}
 	s.password = password
 	if created {
-		log.Printf("INITIAL_ADMIN_PASSWORD=%s", password)
+		log.Printf("Administrator password created at %s", filepath.Join(s.data, "admin", "password"))
 	}
-	if err := s.loadRememberedSessions(); err != nil {
-		log.Printf("load remembered sessions: %v", err)
+	if err := s.discardLegacySessions(); err != nil {
+		log.Fatal(err)
 	}
 	s.startNetworkSampler()
 	s.startMetricSampler()
@@ -552,6 +554,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", s.health)
+	mux.HandleFunc("/router-ca.crt", s.managementCA)
 	mux.HandleFunc("/api/login", s.login)
 	mux.HandleFunc("/api/logout", s.auth(s.logout))
 	mux.HandleFunc("/api/snapshot", s.auth(s.snapshot))
@@ -564,6 +567,7 @@ func main() {
 	mux.HandleFunc("/api/logs", s.auth(s.logs))
 	mux.HandleFunc("/api/system-logs", s.auth(s.systemLogs))
 	mux.HandleFunc("/api/tailscale", s.auth(s.tailscaleAPI))
+	mux.HandleFunc("/api/services/tailscale-upgrade", s.auth(s.tailscaleUpgradeAPI))
 	mux.HandleFunc("/api/terminal", s.auth(s.terminal))
 	mux.HandleFunc("/api/screen", s.auth(s.screen))
 	mux.HandleFunc("/api/device/power", s.auth(s.devicePower))
@@ -595,10 +599,7 @@ func main() {
 	})
 	mux.HandleFunc("/", s.static)
 
-	listen := env("ROUTER_ADMIN_LISTEN", defaultListen)
-	log.Printf("OnePlus Router Admin listening on http://%s", listen)
-	server := &http.Server{Addr: listen, Handler: securityHeaders(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
-	log.Fatal(server.ListenAndServe())
+	log.Fatal(s.serveManagement(securityHeaders(mux)))
 }
 
 func env(key, fallback string) string {
@@ -656,6 +657,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "POST") {
 		return
 	}
+	if !browserRequestAllowed(r) {
+		jsonOut(w, 403, map[string]string{"error": "origin rejected"})
+		return
+	}
+	if !s.allowLoginAttempt(r) {
+		w.Header().Set("Retry-After", "600")
+		jsonOut(w, 429, map[string]string{"error": "尝试次数过多，请 10 分钟后重试"})
+		return
+	}
 	var body struct {
 		Password string `json:"password"`
 		Remember bool   `json:"remember"`
@@ -665,35 +675,24 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(body.Password), []byte(s.password)) != 1 {
+		s.recordLoginFailure(r)
 		time.Sleep(350 * time.Millisecond)
 		jsonOut(w, 401, map[string]string{"error": "密码错误"})
 		return
 	}
 	tokenBytes := make([]byte, 32)
-	_, _ = rand.Read(tokenBytes)
-	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
-	session := authSession{Expires: time.Now().Add(defaultSessionTTL), Persistent: body.Remember}
-	if body.Remember {
-		session.Expires = time.Time{}
+	if _, err := rand.Read(tokenBytes); err != nil {
+		jsonOut(w, 500, map[string]string{"error": "failed to create login session"})
+		return
 	}
+	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
+	session := authSession{Expires: time.Now().Add(defaultSessionTTL)}
 	s.mu.Lock()
 	s.sessions[sessionKey(token)] = session
 	s.pruneSessionsLocked()
-	if body.Remember {
-		if err := s.saveRememberedSessionsLocked(); err != nil {
-			delete(s.sessions, sessionKey(token))
-			s.mu.Unlock()
-			log.Printf("save remembered session: %v", err)
-			jsonOut(w, 500, map[string]string{"error": "failed to remember login"})
-			return
-		}
-	}
+	delete(s.loginAttempts, loginClientIP(r))
 	s.mu.Unlock()
-	cookie := &http.Cookie{Name: "router_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}
-	if body.Remember {
-		cookie.MaxAge = int(rememberedCookieTTL.Seconds())
-		cookie.Expires = time.Now().Add(rememberedCookieTTL)
-	}
+	cookie := &http.Cookie{Name: "router_session", Value: token, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode}
 	http.SetCookie(w, cookie)
 	jsonOut(w, 200, map[string]bool{"ok": true})
 }
@@ -705,28 +704,22 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, e := r.Cookie("router_session"); e == nil {
 		s.mu.Lock()
 		key := sessionKey(c.Value)
-		remembered := s.sessions[key].Persistent
 		delete(s.sessions, key)
-		if remembered {
-			if err := s.saveRememberedSessionsLocked(); err != nil {
-				log.Printf("remove remembered session: %v", err)
-			}
-		}
 		s.mu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: "router_session", Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: "router_session", Value: "", Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	jsonOut(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" && !sameOrigin(r) {
+		if !browserRequestAllowed(r) {
 			jsonOut(w, 403, map[string]string{"error": "origin rejected"})
 			return
 		}
-		// Requests made to 127.0.0.1 originate on the phone itself. They can
-		// bypass the password without weakening access from Wi-Fi or Ethernet.
-		if isLoopbackRequest(r) {
+		// Recovery requires a real loopback peer AND a literal local Host.
+		// Forwarded requests and cross-origin browser calls never qualify.
+		if trustedLocalRequest(r) {
 			next(w, r)
 			return
 		}
@@ -738,30 +731,14 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 		s.mu.Lock()
 		key := sessionKey(c.Value)
 		session, ok := s.sessions[key]
-		expired := ok && !session.Persistent && time.Now().After(session.Expires)
-		if ok && !expired && !session.Persistent {
-			session.Expires = time.Now().Add(defaultSessionTTL)
-			s.sessions[key] = session
-		}
+		expired := ok && (session.Expires.IsZero() || !time.Now().Before(session.Expires))
 		if expired {
 			delete(s.sessions, key)
-			if session.Persistent {
-				if err := s.saveRememberedSessionsLocked(); err != nil {
-					log.Printf("prune remembered session: %v", err)
-				}
-			}
 		}
 		s.mu.Unlock()
 		if !ok || expired {
 			jsonOut(w, 401, map[string]string{"error": "login required"})
 			return
-		}
-		if session.Persistent {
-			http.SetCookie(w, &http.Cookie{
-				Name: "router_session", Value: c.Value, Path: "/", HttpOnly: true,
-				SameSite: http.SameSiteStrictMode, MaxAge: int(rememberedCookieTTL.Seconds()),
-				Expires: time.Now().Add(rememberedCookieTTL),
-			})
 		}
 		next(w, r)
 	}
@@ -1245,7 +1222,7 @@ func sameOrigin(r *http.Request) bool {
 func (s *Server) pruneSessionsLocked() {
 	now := time.Now()
 	for k, v := range s.sessions {
-		if !v.Persistent && now.After(v.Expires) {
+		if v.Expires.IsZero() || !now.Before(v.Expires) {
 			delete(s.sessions, k)
 		}
 	}
@@ -1260,54 +1237,14 @@ func (s *Server) rememberedSessionsPath() string {
 	return filepath.Join(s.data, "admin", "sessions.json")
 }
 
-func (s *Server) loadRememberedSessions() error {
-	data, err := os.ReadFile(s.rememberedSessionsPath())
+// Passwordless recovery is separate from browser sessions. Old indefinite
+// sessions are deliberately invalidated, including across service restarts.
+func (s *Server) discardLegacySessions() error {
+	err := os.Remove(s.rememberedSessionsPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	var stored map[string]authSession
-	if err := json.Unmarshal(data, &stored); err != nil {
-		return err
-	}
-	for key, session := range stored {
-		if session.Persistent {
-			s.sessions[key] = session
-		}
-	}
-	return nil
-}
-
-func (s *Server) saveRememberedSessionsLocked() error {
-	stored := make(map[string]authSession)
-	for key, session := range s.sessions {
-		if session.Persistent {
-			stored[key] = session
-		}
-	}
-	payload, err := json.Marshal(stored)
-	if err != nil {
-		return err
-	}
-	path := s.rememberedSessionsPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	tmp := path + ".new"
-	if err := os.WriteFile(tmp, payload, 0600); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0600); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return err
 }
 func decodeJSON(r *http.Request, v any) error {
 	defer r.Body.Close()
@@ -1323,7 +1260,7 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	snap.TrustedLocal = isLoopbackRequest(r)
+	snap.TrustedLocal = trustedLocalRequest(r)
 	jsonOut(w, 200, snap)
 }
 
@@ -1382,7 +1319,7 @@ func (s *Server) collect() (Snapshot, error) {
 			cpuTemp = t.Temp
 		}
 	}
-	return Snapshot{Time: time.Now().Format(time.RFC3339), Device: readDevice(s.started), CPU: s.readCPU(cpuTemp), Memory: readMemory(), Power: s.readPower(), Thermals: thermals, Interfaces: s.readInterfaces(), Clients: s.readClients(), Services: s.readServices(), Aria2: s.readAria2(), Storage: s.readStorage(), USB: readUSB(), NetworkDraft: s.loadNetworkDraft(), History: s.metricHistorySnapshot()}, nil
+	return Snapshot{Time: time.Now().Format(time.RFC3339), Device: readDevice(s.started), CPU: s.readCPU(cpuTemp), Memory: readMemory(), Power: s.readPower(), Thermals: thermals, Interfaces: s.readInterfaces(), Clients: s.readClients(), TrafficAccounting: s.readTrafficAccounting(), Services: s.readServices(), Aria2: s.readAria2(), Storage: s.readStorage(), USB: readUSB(), NetworkDraft: s.loadNetworkDraft(), History: s.metricHistorySnapshot()}, nil
 }
 
 func readDevice(started time.Time) DeviceInfo {
@@ -1747,11 +1684,13 @@ func (s *Server) readInterfaces() []InterfaceInfo {
 // the baseline used by other clients.
 func (s *Server) startNetworkSampler() {
 	s.sampleNetwork(time.Now(), readNetDev())
+	s.sampleClientTrafficFile()
 	go func() {
 		ticker := time.NewTicker(networkSampleInterval)
 		defer ticker.Stop()
 		for range ticker.C {
 			s.sampleNetwork(time.Now(), readNetDev())
+			s.sampleClientTrafficFile()
 		}
 	}()
 }
@@ -2266,17 +2205,18 @@ func (s *Server) readClients() []ClientInfo {
 	}
 	applyStaticLeasesToClients(byIP, staticLeases, lanInterface)
 	applyClientNamesToClients(byIP, s.readClientNames())
-	clientStats := s.collectClientTrafficStats()
-	s.updateClientTraffic(time.Now(), clientStats)
 	trafficStats, trafficRates := s.getClientTrafficSnapshot()
+	accounting := s.readTrafficAccounting()
 
 	out := make([]ClientInfo, 0, len(byIP))
 	for _, c := range byIP {
+		_, measured := trafficStats[c.IP]
+		c.TrafficAvailable = accounting.Available && measured
 		if stat, ok := trafficStats[c.IP]; ok {
 			c.RxBytes = stat.rx
 			c.TxBytes = stat.tx
 		}
-		if rate, ok := trafficRates[c.IP]; ok {
+		if rate, ok := trafficRates[c.IP]; ok && accounting.Available {
 			c.RxBps = round(rate.rx, 1)
 			c.TxBps = round(rate.tx, 1)
 		}
@@ -2350,75 +2290,13 @@ func applyStaticLeasesToClients(byIP map[string]ClientInfo, staticLeases map[str
 	}
 }
 
-func parseConntrackClientTraffic(text string, stats map[string]netCounter) {
-	scanner := bufio.NewScanner(strings.NewReader(text))
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.Contains(line, "bytes=") {
-			continue
-		}
-		fields := strings.Fields(line)
-		var srcIP string
-		var origBytes, replyBytes uint64
-		foundOrigBytes := false
-
-		for _, f := range fields {
-			if strings.HasPrefix(f, "src=") && srcIP == "" {
-				srcIP = strings.TrimPrefix(f, "src=")
-			} else if strings.HasPrefix(f, "bytes=") {
-				b, _ := strconv.ParseUint(strings.TrimPrefix(f, "bytes="), 10, 64)
-				if !foundOrigBytes {
-					origBytes = b
-					foundOrigBytes = true
-				} else {
-					replyBytes = b
-				}
-			}
-		}
-
-		if srcIP != "" && strings.HasPrefix(srcIP, "192.168.") {
-			curr := stats[srcIP]
-			if origBytes > curr.rx {
-				curr.rx = origBytes
-			}
-			if replyBytes > curr.tx {
-				curr.tx = replyBytes
-			}
-			stats[srcIP] = curr
-		}
-	}
-}
-
-func (s *Server) collectClientTrafficStats() map[string]netCounter {
-	stats := make(map[string]netCounter)
-	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
-	defer cancel()
-	data, _ := s.getMihomoConnections(ctx, mihomoConnectionsCacheTTL)
-	if data == nil {
-		data = &mihomoRawConnectionsResponse{}
-	}
-	for _, c := range data.Connections {
-		ip := c.Metadata.SourceIP
-		if ip == "" || ip == "127.0.0.1" {
-			continue
-		}
-		curr := stats[ip]
-		curr.rx += c.Upload
-		curr.tx += c.Download
-		stats[ip] = curr
-	}
-
-	if conntrackText := readText("/proc/net/nf_conntrack"); conntrackText != "" {
-		parseConntrackClientTraffic(conntrackText, stats)
-	}
-
-	return stats
-}
-
 func (s *Server) updateClientTraffic(at time.Time, stats map[string]netCounter) {
 	s.clientTrafficMu.Lock()
 	defer s.clientTrafficMu.Unlock()
+	s.updateClientTrafficLocked(at, stats)
+}
 
+func (s *Server) updateClientTrafficLocked(at time.Time, stats map[string]netCounter) {
 	if s.clientTrafficStats == nil {
 		s.clientTrafficStats = make(map[string]netCounter)
 	}
@@ -2426,16 +2304,18 @@ func (s *Server) updateClientTraffic(at time.Time, stats map[string]netCounter) 
 		s.clientTrafficRates = make(map[string]netRate)
 	}
 
+	// A reset starts a new rate baseline instead of freezing totals at their
+	// historical maximum. Each sample owns its map.
+	copyStats := make(map[string]netCounter, len(stats))
 	for ip, counter := range stats {
-		prev := s.clientTrafficStats[ip]
-		if counter.rx < prev.rx {
-			counter.rx = prev.rx
+		previous := s.clientTrafficStats[ip]
+		if counter.rx < previous.rx || counter.tx < previous.tx {
+			s.clientTrafficSamples = nil
 		}
-		if counter.tx < prev.tx {
-			counter.tx = prev.tx
-		}
-		s.clientTrafficStats[ip] = counter
+		copyStats[ip] = counter
 	}
+	stats = copyStats
+	s.clientTrafficStats = copyStats
 
 	s.clientTrafficSamples = append(s.clientTrafficSamples, timedClientSample{at: at, stats: stats})
 	cutoff := at.Add(-networkRateWindow)

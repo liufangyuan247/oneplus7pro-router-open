@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-type Relay = { enabled: boolean; path: string; name: string; cached: boolean };
+type Relay = { enabled: boolean; path: string; url?: string; name: string; cached: boolean };
 
 async function copyText(text: string) {
   if (window.isSecureContext && navigator.clipboard?.writeText) {
@@ -59,7 +59,7 @@ export function SubscriptionRelay({ id, name, onClose, onChanged }: {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "保存中转设置失败"); }
     finally { setBusy(false); }
   };
-  const url = relay?.path ? origin + relay.path : "";
+  const url = relay?.path ? relay.url || origin + relay.path : "";
   const qr = `/api/mihomo/subscriptions/relay?id=${encodeURIComponent(id)}&qr=1&scheme=${origin.startsWith("https:") ? "https" : "http"}&v=${qrVersion}`;
 
   return (
@@ -92,7 +92,7 @@ export function SubscriptionRelay({ id, name, onClose, onChanged }: {
               <button type="button" disabled={busy} onClick={() => action("rotate")}>重新生成地址</button>
               <button type="button" className="danger-quiet" disabled={busy} onClick={() => action("disable")}>关闭中转</button>
             </div>
-            <p className="safe-note">持有此地址即可读取节点，请只给自己的设备使用。路由器获取到新节点后，此地址会自动提供最新缓存；中转本身不会更新机场订阅。</p>
+            <p className="safe-note">持有此地址即可读取节点，请只给自己的设备使用。修改原始地址或更新失败时，中转继续提供最后一次保存的完整订阅；成功更新后自动提供新内容，地址保持不变。中转本身不会更新机场订阅。</p>
           </> : relay && <>
             <p>{relay.cached ? "当前已有节点缓存，开启后即可供其他设备订阅。" : "当前没有可用节点缓存，开启中转不会自动拉取机场订阅。"}</p>
             <button type="button" className="btn-primary" disabled={busy || !relay.cached} onClick={() => action("enable")}>{busy ? "正在开启…" : "开启订阅中转"}</button>

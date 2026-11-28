@@ -32,13 +32,15 @@ for family in 4 6; do
 # TPROXY delivery retains the public destination; it is not a local backend.
 -A OP7_SECURITY -m mark --mark 0x20000000/0x20000000 -j RETURN
 # Do not keep established connections to the old unauthenticated backends.
--A OP7_SECURITY -p tcp -m multiport --dports 1688,5201,5555,5572,6800 -j REJECT --reject-with tcp-reset
+-A OP7_SECURITY -p tcp -m multiport --dports 1688,5201,5555,5572,6800,18000 -j REJECT --reject-with tcp-reset
 # Mihomo's local transparent TUN delivers new connections as INPUT packets.
 # Keep that trusted internal path while rejecting physical upstream ingress.
 -A OP7_SECURITY -i op7tun -j RETURN
 -A OP7_SECURITY -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 -A OP7_SECURITY -i $LAN -j RETURN
--A OP7_SECURITY -i tailscale0 -p tcp -m multiport --dports 53,445,3000,3001,5244,5573,6880,8022,8080,8317,8320,8888,9090 -j RETURN
+-A OP7_SECURITY -i tailscale0 -p tcp -m multiport --dports 53,445,3000,3001,5244,5573,6880,8000,8022,8080,8317,8320,8888,9090 -j RETURN
+# Keep each multiport match below the kernel's 15-port limit.
+-A OP7_SECURITY -i tailscale0 -p tcp -m multiport --dports 8443,9443 -j RETURN
 -A OP7_SECURITY -i tailscale0 -p udp --dport 53 -j RETURN
 -A OP7_SECURITY -p $icmp -j RETURN
 -A OP7_SECURITY -i tailscale0 -j DROP

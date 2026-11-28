@@ -54,6 +54,9 @@ transparent routing remain disabled, so it does not change forwarded
 household traffic. FlClash has been removed; Android-local proxying is handled
 by Mihomo's explicit system-proxy switch. Port `7890` is no longer active.
 Root Tailscale remains independent on `tailscale0`.
+Its [dedicated updater](TAILSCALE-UPDATES.md) supports one-click upgrades,
+optional maintenance-window installation and native crash recovery of both
+executables and login state.
 
 Each runit log is limited to five 1 MiB files. OpenList's duplicate built-in
 file log is disabled.
@@ -105,13 +108,19 @@ The All-in-One management console is available locally on the phone at
 battery/PD, interface, client, service, storage and USB data. Network settings
 remain a non-applied draft until both Ethernet adapters are identified.
 
+With management hardening enabled, remote access redirects to HTTPS on 9443
+(Router Admin) or 8443 (StudioOS) and requires a finite password session. Phone
+recovery uses literal loopback URLs on 9090 / 8000. Certificate trust and runtime
+configuration are documented in
+[`admin/backend/MANAGEMENT-SECURITY.md`](../../admin/backend/MANAGEMENT-SECURITY.md).
+
 OpenList is available on the current management LAN at
 `http://<phone-address>:5244`. SSH uses the administrator public key and no
 password authentication:
 
 CLIProxyAPI is available at `http://<phone-address>:8317`; its management
-center is `/management.html`. The management password reuses the router-admin
-password, while its independent client API key is stored with mode 0600 in
+center is `/management.html`. Its management password is independent after a
+router-admin password rotation; do not rotate CPA implicitly. Its independent client API key is stored with mode 0600 in
 `~/router-data/cpa/api-key`. The service, account credentials and configuration
 survive both service and device restarts.
 

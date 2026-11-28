@@ -93,10 +93,8 @@ var (
 	// do not use the generic binary updater because they require a custom build.
 	supportedServiceUpdaters = map[string]serviceUpdaterSpec{
 		"tailscale": {
-			Name:          "tailscale",
-			GitHubRepo:    "tailscale/tailscale",
-			DetectionOnly: true,
-			DetectionHint: "Root 版需成对更新 tailscale / tailscaled 并验证子网路由，暂不提供单文件一键升级",
+			Name:       "tailscale",
+			GitHubRepo: "tailscale/tailscale",
 		},
 		"cpa": {
 			Name:          "cpa",
@@ -543,11 +541,13 @@ func (s *Server) initServiceUpdates() {
 		// Run initial update detection in background after a brief delay
 		time.Sleep(3 * time.Second)
 		s.refreshServiceUpdates(true)
+		s.maybeAutoUpgradeTailscale()
 
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
 		for range ticker.C {
 			s.refreshServiceUpdates(true)
+			s.maybeAutoUpgradeTailscale()
 		}
 	}()
 }
@@ -850,6 +850,10 @@ func (s *Server) servicesUpgradeAPI(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 
 	serviceName := payload.Service
+	if serviceName == "tailscale" {
+		s.startTailscaleUpgrade(w, "start")
+		return
+	}
 	spec, ok := supportedServiceUpdaters[serviceName]
 	if !ok {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("服务 %s 不支持一键升级", serviceName)})
@@ -1095,6 +1099,10 @@ func (s *Server) servicesRollbackAPI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	serviceName := payload.Service
+	if serviceName == "tailscale" {
+		s.startTailscaleUpgrade(w, "rollback")
+		return
+	}
 	restoredVer, err := s.performRollback(serviceName)
 	if err != nil {
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "回滚失败: " + err.Error()})

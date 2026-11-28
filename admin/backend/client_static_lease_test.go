@@ -82,7 +82,7 @@ func TestApplyStaticLeasesToClientsPrefersReservedIPBehindBridge(t *testing.T) {
 	clients := map[string]ClientInfo{
 		"192.168.2.152": {
 			IP:        "192.168.2.152",
-			MAC:       "0c:85:09:6c:da:05",
+			MAC:       "02:aa:bb:00:10:21",
 			Hostname:  "未知设备",
 			Interface: "eth1",
 			State:     "在线",
@@ -90,16 +90,16 @@ func TestApplyStaticLeasesToClientsPrefersReservedIPBehindBridge(t *testing.T) {
 		},
 	}
 	leases := map[string]StaticLease{
-		"88:66:5a:3f:72:7f": {
-			MAC:      "88:66:5a:3f:72:7f",
+		"02:aa:bb:00:10:22": {
+			MAC:      "02:aa:bb:00:10:22",
 			IP:       "192.168.2.152",
-			Hostname: "LFY-LAPTOP-MAC",
+			Hostname: "reserved-client",
 		},
 	}
 
 	applyStaticLeasesToClients(clients, leases, "eth1")
 	client := clients["192.168.2.152"]
-	if client.Hostname != "LFY-LAPTOP-MAC" || client.MAC != "88:66:5a:3f:72:7f" {
+	if client.Hostname != "reserved-client" || client.MAC != "02:aa:bb:00:10:22" {
 		t.Fatalf("bridge client identity was not restored: %#v", client)
 	}
 	if !client.StaticLease || client.StaticIP != "192.168.2.152" || client.Source != "静态 DHCP + AP 桥接" {
@@ -111,7 +111,7 @@ func TestApplyStaticLeasesToClientsOverridesDHCPName(t *testing.T) {
 	clients := map[string]ClientInfo{
 		"192.168.2.113": {
 			IP:        "192.168.2.113",
-			MAC:       "4e:50:9b:bb:62:13",
+			MAC:       "02:aa:bb:00:10:23",
 			Hostname:  "未知设备",
 			Interface: "eth1",
 			State:     "租约",
@@ -119,8 +119,8 @@ func TestApplyStaticLeasesToClientsOverridesDHCPName(t *testing.T) {
 		},
 	}
 	leases := map[string]StaticLease{
-		"4e:50:9b:bb:62:13": {
-			MAC:      "4e:50:9b:bb:62:13",
+		"02:aa:bb:00:10:23": {
+			MAC:      "02:aa:bb:00:10:23",
 			IP:       "192.168.2.113",
 			Hostname: "living-room-device",
 		},
@@ -148,21 +148,6 @@ func TestStaticLeaseAPIRejectsInvalidOrConflictingInput(t *testing.T) {
 	var body map[string]any
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body["error"] == "" {
 		t.Fatalf("missing JSON error: %s", response.Body.String())
-	}
-}
-
-func TestParseConntrackClientTraffic(t *testing.T) {
-	sample := `ipv4     2 tcp      6 431999 ESTABLISHED src=192.168.2.151 dst=1.1.1.1 sport=54321 dport=443 packets=100 bytes=150000 src=1.1.1.1 dst=192.168.2.151 sport=443 dport=54321 packets=200 bytes=980000 [ASSURED] mark=0 use=2
-ipv4     2 udp      17 29 src=192.168.2.100 dst=8.8.8.8 sport=12345 dport=53 packets=2 bytes=200 src=8.8.8.8 dst=192.168.2.100 sport=53 dport=12345 packets=2 bytes=400 [ASSURED] mark=0 use=1
-`
-	stats := make(map[string]netCounter)
-	parseConntrackClientTraffic(sample, stats)
-
-	if c1, ok := stats["192.168.2.151"]; !ok || c1.rx != 150000 || c1.tx != 980000 {
-		t.Fatalf("unexpected stats for 192.168.2.151: %#v", c1)
-	}
-	if c2, ok := stats["192.168.2.100"]; !ok || c2.rx != 200 || c2.tx != 400 {
-		t.Fatalf("unexpected stats for 192.168.2.100: %#v", c2)
 	}
 }
 

@@ -36,10 +36,10 @@ func TestTailscaleVersionOutput(t *testing.T) {
 	}
 }
 
-func TestRootTailscaleTracksReleasesWithoutSingleBinaryUpgrade(t *testing.T) {
+func TestRootTailscaleTracksReleasesWithDedicatedUpgrade(t *testing.T) {
 	spec, ok := supportedServiceUpdaters["tailscale"]
 	repo, tracked, detectionOnly := resolveUpdateTracking(spec, ok, false, nil)
-	if !tracked || !detectionOnly || repo != "tailscale/tailscale" || spec.DetectionHint == "" {
+	if !tracked || detectionOnly || repo != "tailscale/tailscale" || spec.Binary != "" {
 		t.Fatalf("unsafe Root service update tracking: %+v", spec)
 	}
 	if !isNewerVersion("v1.102.3", "v1.104.6") {
