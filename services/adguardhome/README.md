@@ -1,6 +1,6 @@
 # AdGuard Home
 
-Android / Termux 路由器的 DNS 广告拦截，管理界面 TCP 3001，过滤 DNS UDP/TCP 5354。官方 v0.107.79 Linux ARM64 静态程序已在现机验证；通过清除 `LD_PRELOAD` 后启动系统 shell，绕开 Termux 对非 PIE 可执行文件的拦截。第三方程序不提交 Git。
+Android / Termux 路由器的 DNS 广告拦截，管理界面 TCP 3001，过滤 DNS UDP/TCP 5354。官方 v1.0.0 Linux ARM64 静态程序已在现机验证；通过清除 `LD_PRELOAD` 后启动系统 shell，绕开 Termux 对非 PIE 可执行文件的拦截。第三方程序不提交 Git。
 
 ## DNS 路径与故障绕过
 
@@ -41,9 +41,9 @@ original_netns=$(readlink /proc/self/ns/net)
 
 ## 初始化
 
-官方发布地址：`https://github.com/AdguardTeam/AdGuardHome/releases/tag/v0.107.79`。
+官方发布地址：`https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.0`。
 `AdGuardHome_linux_arm64.tar.gz` 的 SHA-256：
-`3f7893c18e8aaadc456d0452839190561c306ca95175a2254958be80a769c1ae`。
+`f5c331d29580726179d3119c0464ddacd6fdcd487a0a9e108532f58fdf772604`。
 
 将校验后的 `AdGuardHome` 放到 `$PREFIX/bin/AdGuardHome`，权限 0700。把本目录脚本复制到 `~/.stage/adguardhome/`，另行准备仅用户可读的 `credentials.json`，包含 `username` 和随机强密码 `password`；真实凭据只保存在 private 的忽略目录，不进入 Git。
 

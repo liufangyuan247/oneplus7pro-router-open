@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "service": "cpa-usage-keeper",
+  "product": "CPA Usage Keeper",
+  "customVersion": "v2.1.2-android",
+  "upstreamVersion": "v2.1.2",
+  "upstreamCommit": "047ae17d6df33e643af054a47433ac7aec4179aa",
+  "upstreamRepository": "Willxup/cpa-usage-keeper",
+  "variant": "op7-android",
+  "buildDate": "2026-11-28T16:19:35Z",
+  "platform": "android/arm64",
+  "sha256": "56d53586237ef1b76c184b97222af71b0ffb85b46aa62e3b21d30119af2a4be7",
+  "patches": []
+}

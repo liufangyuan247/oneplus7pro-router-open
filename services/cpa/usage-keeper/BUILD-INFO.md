@@ -1,13 +1,13 @@
 # CPA Usage Keeper Android build
 
-- Upstream tag: `v2.1.1`
-- Upstream commit: `5c97bee91678e3cd9e75201a8025bfcaadf77681`
+- Upstream tag: `v2.1.2`
+- Upstream commit: `047ae17d6df33e643af054a47433ac7aec4179aa`
 - Target: Android ARM64 (`android/arm64`, API 24+)
 - Build: native Go 1.27.4/CGO with Termux clang; frontend embedded in the binary
-- Binary: `build/cpa-usage-keeper-v2.1.1-android`
+- Binary: `build/cpa-usage-keeper-v2.1.2-android`
 - Build manifest: `cpa-usage-keeper.build.json` beside the binary; stage it as
-  `~/.stage/cpa-usage-keeper-v2.1.1-android.build.json`
-- SHA-256: `9a8d4d2aaa53b03cd511dc61419ed3dbf179523eeab59e4ca2fec602172a4732`
+  `~/.stage/cpa-usage-keeper-v2.1.2-android.build.json`
+- SHA-256: `56d53586237ef1b76c184b97222af71b0ffb85b46aa62e3b21d30119af2a4be7`
 - Phone service: `~/router-stack/services/cpa-usage-keeper`
 - Persistent data: `~/router-data/cpa-usage-keeper`
 - Web address: `http://192.168.2.1:8320`
@@ -78,3 +78,13 @@ comparison verified that all 992,420 pre-upgrade usage events were retained.
 CPA was first updated to `v8.0.77-op7.1`; its official Management Center page is
 `v1.28.1`. The verified database backup is at
 `~/router-data/cpa-usage-keeper/install-backups/20261118-091103/app.db`.
+
+Deployment on 2026-11-29 updated v2.1.1 to v2.1.2 with the official dashboard
+embedded. Frontend typechecking and 1,972 tests passed, along with native helper,
+token-processor and quota tests. The previous login session remained valid;
+readiness, overview, API-key settings, model catalog and pricing checks passed.
+Served JavaScript and CSS matched the build byte for byte. SQLite integrity
+checking and an ID comparison retained all 1,058,046 pre-upgrade usage events.
+CPA was first updated to `v8.1.8-op7.2` with its model-prefix patch preserved;
+the official Management Center page is `v1.29.2`. The verified database backup
+is at `~/router-data/cpa-usage-keeper/install-backups/20261129-003427/app.db`.

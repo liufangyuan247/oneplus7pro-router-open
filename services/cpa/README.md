@@ -66,12 +66,12 @@ Re-running `install-cpa.sh` preserves an existing `config.yaml`, account files
 and keys. It only replaces the executable and regenerates credentials when
 they are absent or match the rejected weak bootstrap value.
 
-The current verified Android build is `v8.1.2-op7.2`, based on upstream
-`v8.1.2` (`85225381d89915595598ed13766cd79890c03a84`). Its public build
-manifest is `build-info.v8.1.2-op7.2.json`; local changes are the Android `anet`
+The current verified Android build is `v8.1.8-op7.2`, based on upstream
+`v8.1.8` (`dbe641f286a489ecb39e3c041c554371e6add864`). Its public build
+manifest is `build-info.v8.1.8-op7.2.json`; local changes are the Android `anet`
 replacement and the model-prefix routing patch documented above. The deployed official
-Management Center page is `v1.29.1`, SHA256
-`30df9503402af03e04affb55920458c13139a07757c8428fc845299876d19c43`.
+Management Center page is `v1.29.2`, SHA256
+`b1b2785807c91cfea418fb0ae36607405140c639deef993174d62ba6cd6bcd74`.
 The model-prefix update was tested on an isolated listener before deployment,
 including exact/wildcard/fallback precedence and complete native Gemini streams.
 Wildcard maintenance replaces nine equivalent exact aliases with nine patterns;
