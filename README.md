@@ -81,6 +81,7 @@ admin/frontend/             Next.js 管理界面和 Chrome 87 兼容处理
 services/mihomo/            root 单实例、订阅热加载和验证脚本
 services/cpa/               CPA 与 Usage Keeper 的 Android 集成
 services/openlist/          OpenList runit 启动包装
+services/studioos/          StudioOS 项目/财务工作台、迁移与完整备份
 kernel/ax88179b/            可复现内核 patch、config、Docker 构建与验证
 kernel/r8152-experiment/    Android 9/r8152 早期失败实验，仅供考证
 configs/                    不含真实值的配置模板
@@ -177,6 +178,7 @@ docker compose run --rm kernel-builder bash scripts/build-resetfix-fqcodel.sh
 - [安全、备份与回滚](docs/security.md)
 - [测试与验收](docs/testing.md)
 - [Samba 安装与连接](services/samba/README.md)
+- [StudioOS 工作台部署与备份](services/studioos/README.md)
 
 ## 许可证
 
