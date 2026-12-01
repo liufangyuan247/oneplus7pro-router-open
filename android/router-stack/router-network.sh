@@ -1137,12 +1137,15 @@ mihomo_router_isolated() {
   found=0
   for pid in $(pidof mihomo 2>/dev/null || true); do
     [ -r "/proc/$pid/status" ] || continue
-    uid="$(awk '/^Uid:/ { print $2; exit }' "/proc/$pid/status" 2>/dev/null)"
     cmdline="$(read_process_cmdline "$pid" || true)"
     case "$cmdline" in
       *'/router-data/mihomo/config.yaml'*) ;;
       *) continue ;;
     esac
+    # Android's awk can spin if a process exits while its procfs file is read.
+    # Ignore temporary cores first, then bound the production UID check and
+    # reject missing/failed reads rather than blocking the network manager.
+    uid="$(/system/bin/timeout -s KILL 2 "$GAWK" '/^Uid:/ { print $2; exit }' "/proc/$pid/status" 2>/dev/null || true)"
     [ "$uid" = 0 ] || return 1
     found=1
   done
