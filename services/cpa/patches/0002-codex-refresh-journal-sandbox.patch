@@ -1,0 +1,148 @@
+diff --git a/internal/auth/codex/refresh_journal_file.go b/internal/auth/codex/refresh_journal_file.go
+index 5b8502c..59c0171 100644
+--- a/internal/auth/codex/refresh_journal_file.go
++++ b/internal/auth/codex/refresh_journal_file.go
+@@ -35,6 +35,10 @@ func (j *FileRefreshJournal) RefreshClaim(ctx context.Context, key string) (bool
+ 	if errPath != nil {
+ 		return false, &RefreshPreSendError{Stage: "claim", Cause: errPath}
+ 	}
++	syncRoot, errRoot := refreshClaimSyncRoot(j.Dir)
++	if errRoot != nil {
++		return false, &RefreshPreSendError{Stage: "claim", Cause: errRoot}
++	}
+ 	if errMkdir := os.MkdirAll(filepath.Dir(path), 0o700); errMkdir != nil {
+ 		return false, &RefreshPreSendError{Stage: "claim", Cause: errMkdir}
+ 	}
+@@ -44,7 +48,7 @@ func (j *FileRefreshJournal) RefreshClaim(ctx context.Context, key string) (bool
+ 		}
+ 		return false, classifyClaimMkdirError(errMkdir)
+ 	}
+-	if errSync := syncRefreshClaimDirectories(path); errSync != nil {
++	if errSync := syncRefreshClaimDirectories(path, syncRoot); errSync != nil {
+ 		if errRemove := os.Remove(path); errRemove != nil && !errors.Is(errRemove, os.ErrNotExist) {
+ 			log.Warnf("remove unsynced refresh claim: %v", errRemove)
+ 			return false, errors.Join(errSync, errRemove)
+@@ -131,10 +135,31 @@ func (j *FileRefreshJournal) RefreshRelease(ctx context.Context, key string) err
+ 	return syncRefreshDirectory(filepath.Dir(path))
+ }
+ 
+-// Sync every directory entry that can have been created by MkdirAll before
+-// permitting an exchange. Canonicalize symlinks so newly-created target
+-// ancestors, rather than just the spelling of the configured path, are durable.
+-func syncRefreshClaimDirectories(path string) error {
++// Locate the existing ancestor before MkdirAll creates the journal hierarchy.
++// Its contents must be synced, but its own preexisting entry need not be synced
++// in unrelated parents that may be search-only, as in an Android app sandbox.
++func refreshClaimSyncRoot(path string) (string, error) {
++	dir, errAbs := filepath.Abs(path)
++	if errAbs != nil {
++		return "", errAbs
++	}
++	for {
++		if _, errStat := os.Stat(dir); errStat == nil {
++			return filepath.EvalSymlinks(dir)
++		} else if !errors.Is(errStat, os.ErrNotExist) {
++			return "", errStat
++		}
++		parent := filepath.Dir(dir)
++		if parent == dir {
++			return "", fmt.Errorf("refresh journal has no existing ancestor")
++		}
++		dir = parent
++	}
++}
++
++// Sync all newly created entries up to and including the existing ancestor.
++// Resolve symlinks so entries in the actual target hierarchy are durable.
++func syncRefreshClaimDirectories(path, syncRoot string) error {
+ 	canonical, errCanonical := filepath.EvalSymlinks(path)
+ 	if errCanonical != nil {
+ 		return errCanonical
+@@ -143,15 +168,18 @@ func syncRefreshClaimDirectories(path string) error {
+ 	if errAbs != nil {
+ 		return errAbs
+ 	}
++	rel, errRel := filepath.Rel(syncRoot, dir)
++	if errRel != nil || !filepath.IsLocal(rel) {
++		return fmt.Errorf("refresh journal moved outside its existing ancestor")
++	}
+ 	for {
+ 		if errSync := syncRefreshDirectory(dir); errSync != nil {
+ 			return errSync
+ 		}
+-		parent := filepath.Dir(dir)
+-		if parent == dir {
++		if dir == syncRoot {
+ 			return nil
+ 		}
+-		dir = parent
++		dir = filepath.Dir(dir)
+ 	}
+ }
+ 
+diff --git a/internal/auth/codex/refresh_journal_file_test.go b/internal/auth/codex/refresh_journal_file_test.go
+index bfaf46e..3aca661 100644
+--- a/internal/auth/codex/refresh_journal_file_test.go
++++ b/internal/auth/codex/refresh_journal_file_test.go
+@@ -64,6 +64,61 @@ func TestFileRefreshClaimCreatesDurableAncestorDirectories(t *testing.T) {
+ 	}
+ }
+ 
++func TestFileRefreshClaimDoesNotSyncPreexistingAncestors(t *testing.T) {
++	if runtime.GOOS == "windows" {
++		t.Skip("directory read permissions are not enforced uniformly on Windows")
++	}
++
++	root := t.TempDir()
++	searchOnly := filepath.Join(root, "search-only")
++	existing := filepath.Join(searchOnly, "existing")
++	if err := os.MkdirAll(existing, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Chmod(searchOnly, 0o100); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := os.Chmod(searchOnly, 0o700); err != nil {
++			t.Error(err)
++		}
++	})
++	if handle, err := os.Open(searchOnly); err == nil {
++		_ = handle.Close()
++		t.Skip("test requires directory read permissions to be enforced")
++	}
++
++	alias := filepath.Join(root, "alias")
++	if err := os.Symlink(existing, alias); err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct{ name, dir string }{
++		{"existing-auth-dir", existing},
++		{"new-auth-hierarchy", filepath.Join(existing, "new", "nested", "auths")},
++		{"symlinked-auth-hierarchy", filepath.Join(alias, "linked", "auths")},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			journal := &FileRefreshJournal{Dir: tc.dir}
++			key := strings.Repeat("b", 64)
++			claimed, err := journal.RefreshClaim(context.Background(), key)
++			if !claimed || err != nil {
++				t.Fatalf("claim below search-only ancestor: claimed=%v, err=%v", claimed, err)
++			}
++			if err := journal.RefreshComplete(context.Background(), key, []byte(`{"stage":"transport"}`)); err != nil {
++				t.Fatal(err)
++			}
++			receipt, err := journal.RefreshRead(context.Background(), key)
++			if err != nil || string(receipt) != `{"stage":"transport"}` {
++				t.Fatalf("receipt persistence failed: err=%v", err)
++			}
++			claimed, err = journal.RefreshClaim(context.Background(), key)
++			if claimed || err != nil {
++				t.Fatalf("completed claim was recreated: claimed=%v, err=%v", claimed, err)
++			}
++		})
++	}
++}
++
+ type failingClaimJournal struct {
+ 	memoryRefreshJournal
+ 	claimErr error

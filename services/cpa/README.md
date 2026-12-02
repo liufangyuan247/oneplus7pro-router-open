@@ -61,15 +61,20 @@ protection loop.
   and Claude request names using configured wildcard aliases, then the longest
   registered Antigravity prefix, after exact routing. Regression-tested by the Android
   builder on each upgrade; see [matching rules](MODEL-ALIASES.md).
+- `patches/0002-codex-refresh-journal-sandbox.patch`: synchronizes new Codex
+  refresh-journal directories through their existing ancestor, preserving durable
+  claims and receipts without opening unrelated Android sandbox parents such as
+  `/data/data`. The Windows builder applies and records both source patches.
 
 Re-running `install-cpa.sh` preserves an existing `config.yaml`, account files
 and keys. It only replaces the executable and regenerates credentials when
 they are absent or match the rejected weak bootstrap value.
 
-The current verified Android build is `v8.1.11-op7.2`, based on upstream
+The current verified Android build is `v8.1.11-op7.3`, based on upstream
 `v8.1.11` (`52532d8f3d082d21360a192c6d76c8783847de97`). Its public build
-manifest is `build-info.v8.1.11-op7.2.json`; local changes are the Android `anet`
-replacement and the model-prefix routing patch documented above. The deployed official
+manifest is `build-info.v8.1.11-op7.3.json`; local changes are the Android `anet`
+replacement, model-prefix routing and refresh-journal sandbox patches documented
+above. The deployed official
 Management Center page is `v1.29.3`, SHA256
 `6021c019954d8c6ae8071740f81e9a7591e0cd946ed38f8cc546885e743d4516`.
 The model-prefix update was tested on an isolated listener before deployment,
@@ -87,6 +92,16 @@ up the stopped OAuth/Bolt state together with the old binary and management
 page under `~/router-data/backups/cpa-related/20261202-120206-final`.
 Usage Keeper `v2.2.0-android` retained its existing login and continued collecting
 usage after the CPA restart.
+
+The `op7.3` hotfix reproduced the refresh failure as the unprivileged Termux user,
+then passed the native Android Codex authentication suite (116 test cases and
+subcases), including renewal, durable receipts, cross-process locking and restart
+recovery. After an isolated startup with no upstream credentials, production
+automatically renewed the Codex credential and completed a `gpt-6.1-sol` stream.
+Configuration, keys, account routing, network services and Usage Keeper were
+preserved. The stopped binary and credential state are backed up under
+`~/router-data/backups/cpa-refresh-journal/20261202-160818`. A binary rollback must
+preserve any credentials and receipts rotated after this backup.
 
 ## OpenAI API credits before Codex subscription usage
 
