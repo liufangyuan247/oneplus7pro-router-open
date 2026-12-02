@@ -415,6 +415,7 @@ type SubscriptionRecord struct {
 	URL               string    `json:"url"`
 	CachedURL         string    `json:"cachedUrl,omitempty"`
 	NodeCount         int       `json:"nodeCount,omitempty"`
+	PoolEnabled       *bool     `json:"poolEnabled,omitempty"`
 	RelayToken        string    `json:"relayToken,omitempty"`
 	AutoUpdateEnabled *bool     `json:"autoUpdateEnabled,omitempty"`
 	AutoUpdateHours   int       `json:"autoUpdateHours,omitempty"`
@@ -438,6 +439,8 @@ func (r SubscriptionRecord) GetAutoUpdateHours() int {
 
 type SubscriptionStore struct {
 	Version           int                  `json:"version"`
+	PoolMode          bool                 `json:"poolMode,omitempty"`
+	PoolRelayToken    string               `json:"poolRelayToken,omitempty"`
 	ActiveID          string               `json:"activeId"`
 	AutoUpdateEnabled *bool                `json:"autoUpdateEnabled,omitempty"`
 	AutoUpdateHours   int                  `json:"autoUpdateHours,omitempty"`
@@ -453,6 +456,7 @@ type PublicSubscription struct {
 	NeedsUpdate       bool   `json:"needsUpdate"`
 	RelayEnabled      bool   `json:"relayEnabled"`
 	Active            bool   `json:"active"`
+	PoolEnabled       bool   `json:"poolEnabled"`
 	AutoUpdateEnabled bool   `json:"autoUpdateEnabled"`
 	AutoUpdateHours   int    `json:"autoUpdateHours"`
 	NextAutoUpdateAt  string `json:"nextAutoUpdateAt,omitempty"`
@@ -3678,7 +3682,7 @@ func (s *Server) mihomoProxies(w http.ResponseWriter, r *http.Request) {
 			if name == speedTestBenchmarkGroup {
 				continue
 			}
-			if len(proxy.All) > 0 {
+			if len(proxy.All) > 0 && poolGroupVisible(name, fileExistsNonEmpty(s.nodePoolPath())) {
 				groups = append(groups, MihomoProxyGroup{Name: name, Type: proxy.Type, Now: proxy.Now, All: proxy.All})
 			}
 		}
@@ -3946,6 +3950,7 @@ func (s *Server) publicSubscriptions(store SubscriptionStore) map[string]any {
 			Name:              item.Name,
 			Source:            maskedSubscriptionSource(item.URL),
 			Active:            item.ID == store.ActiveID,
+			PoolEnabled:       subscriptionInPool(store, item),
 			Cached:            cached,
 			NodeCount:         item.NodeCount,
 			NeedsUpdate:       !cached,
@@ -3962,8 +3967,11 @@ func (s *Server) publicSubscriptions(store SubscriptionStore) map[string]any {
 		items = append(items, publicItem)
 	}
 	return map[string]any{
-		"activeId": store.ActiveID,
-		"items":    items,
+		"activeId":         store.ActiveID,
+		"items":            items,
+		"poolMode":         store.PoolMode,
+		"pool":             s.publicNodePool(store),
+		"poolRelayEnabled": store.PoolRelayToken != "",
 	}
 }
 
@@ -3975,8 +3983,10 @@ func (s *Server) checkAndRunAutoUpdates() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	previous := copySubscriptionStore(store)
 	now := time.Now()
 	updatedCount := 0
+	poolUpdated := false
 
 	if s.autoUpdateFailures == nil {
 		s.autoUpdateFailures = make(map[string]time.Time)
@@ -4002,17 +4012,21 @@ func (s *Server) checkAndRunAutoUpdates() (int, error) {
 		if now.Sub(lastUpdated) >= interval {
 			isActive := item.ID == store.ActiveID
 			log.Printf("[auto-update] Updating subscription %s (%s, active=%v, interval=%dh)...", item.ID, item.Name, isActive, item.GetAutoUpdateHours())
-			if err := s.refreshSubscription(item, isActive); err != nil {
+			if err := s.refreshSubscription(item, isActive && !store.PoolMode); err != nil {
 				log.Printf("[auto-update] Failed to update subscription %s: %v", item.ID, err)
 				s.autoUpdateFailures[item.ID] = now
 				continue
 			}
 			delete(s.autoUpdateFailures, item.ID)
 			updatedCount++
+			poolUpdated = poolUpdated || subscriptionInPool(store, *item)
 		}
 	}
 
 	if updatedCount > 0 {
+		if store.PoolMode && poolUpdated {
+			return updatedCount, s.applyNodePool(previous, store)
+		}
 		if err := s.saveSubscriptionStore(store); err != nil {
 			log.Printf("[auto-update] Failed to save subscription store: %v", err)
 			return updatedCount, err

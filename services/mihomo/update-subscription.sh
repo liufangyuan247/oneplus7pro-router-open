@@ -24,8 +24,11 @@ MANAGED_AI_DOMAINS="$DATA/ai-proxy-domains.txt"
 CUSTOM_AI_DOMAINS="$DATA/custom-ai-proxy-domains.txt"
 MANAGED_ANTIGRAVITY_DOMAINS="$DATA/antigravity-proxy-domains.txt"
 CUSTOM_ANTIGRAVITY_DOMAINS="$DATA/custom-antigravity-proxy-domains.txt"
+NODE_POOL_CONFIG="${MIHOMO_NODE_POOL_CONFIG_FILE:-$DATA/node-pool.json}"
 MANAGED_RULE_DOMAINS="$DATA/selective-proxy-domains.txt"
 CUSTOM_RULE_DOMAINS="$DATA/custom-proxy-domains.txt"
+TCP_ONLY_DOMAINS="$DATA/tcp-only-domains.txt"
+TCP_ONLY_SUBSCRIPTION_URL="$DATA/tcp-only-subscription.url"
 
 if [ -z "${MIHOMO_SUBSCRIPTION_URL:-}" ]; then
     [ -s "$URL_FILE" ] || { echo 'subscription URL is not configured' >&2; exit 1; }
@@ -62,10 +65,6 @@ AI	openai.com
 AI	chatgpt.com
 AI	oaistatic.com
 AI	oaiusercontent.com
-AI	cloudcode-pa.googleapis.com
-AI	daily-cloudcode-pa.googleapis.com
-AI	oauth2.googleapis.com
-AI	generativelanguage.googleapis.com
 EOF_DOMAINS
 fi
 for domain_file in "$MANAGED_ANTIGRAVITY_DOMAINS" "$CUSTOM_ANTIGRAVITY_DOMAINS"; do
@@ -73,6 +72,16 @@ for domain_file in "$MANAGED_ANTIGRAVITY_DOMAINS" "$CUSTOM_ANTIGRAVITY_DOMAINS";
         { line=$0; sub(/[[:space:]]*#.*/, "", line); gsub(/\r/, "", line); if (line != "") print "ANTIGRAVITY\t" line }
     ' "$domain_file" >> "$DOMAIN_POLICY_SNAPSHOT"
 done
+if ! grep -q '^ANTIGRAVITY' "$DOMAIN_POLICY_SNAPSHOT"; then
+    cat << 'EOF_DOMAINS' >> "$DOMAIN_POLICY_SNAPSHOT"
+ANTIGRAVITY	cloudcode-pa.googleapis.com
+ANTIGRAVITY	daily-cloudcode-pa.googleapis.com
+ANTIGRAVITY	oauth2.googleapis.com
+ANTIGRAVITY	gemini.google.com
+ANTIGRAVITY	aistudio.google.com
+ANTIGRAVITY	generativelanguage.googleapis.com
+EOF_DOMAINS
+fi
 for domain_file in "$MANAGED_RULE_DOMAINS" "$CUSTOM_RULE_DOMAINS"; do
     [ ! -f "$domain_file" ] || "$PREFIX/bin/awk" '
         { line=$0; sub(/[[:space:]]*#.*/, "", line); gsub(/\r/, "", line); if (line != "") print "RULE\t" line }
@@ -236,10 +245,48 @@ else
 fi
 [ "$(wc -c < "$RAW")" -ge 512 ] || { echo 'subscription response is unexpectedly small' >&2; exit 1; }
 
+# A lossy tunnel can carry TCP streams reliably while dropping proxied QUIC
+# datagrams. Optionally force selected HTTPS domains to fall back to TCP. Scope
+# this local policy to one subscription URL when other providers work with QUIC.
+TCP_ONLY_SNAPSHOT="$WORK/tcp-only-domains"
+touch "$TCP_ONLY_SNAPSHOT"
+if [ -s "$TCP_ONLY_DOMAINS" ] && {
+	[ -s "$NODE_POOL_CONFIG" ] ||
+    [ ! -s "$TCP_ONLY_SUBSCRIPTION_URL" ] ||
+    [ "$(tr -d '\r\n' < "$TCP_ONLY_SUBSCRIPTION_URL")" = "$URL" ]
+}; then
+    "$PREFIX/bin/awk" '
+        { line=$0; sub(/#.*/, "", line); gsub(/\r/, "", line); gsub(/^[[:space:]]+|[[:space:]]+$/, "", line) }
+        line == "" { next }
+        line !~ /^([A-Za-z0-9_-]+\.)*[A-Za-z0-9_-]+$/ { print "invalid TCP-only domain at line " NR > "/dev/stderr"; bad=1; next }
+        !seen[tolower(line)]++ { print tolower(line) }
+        END { exit bad }
+    ' "$TCP_ONLY_DOMAINS" > "$TCP_ONLY_SNAPSHOT"
+fi
+
 # Parse raw YAML, inject household RULE and AI proxy groups, TUN, DNS, and Sniffer
-"$PREFIX/bin/awk" -v desired_mode="$MODE" -v routing_policy="$ROUTING_POLICY" -v domain_policy_file="$DOMAIN_POLICY_SNAPSHOT" '
+POOL_PROVIDERS=''
+POOL_GROUPS=''
+if [ -s "$NODE_POOL_CONFIG" ]; then
+    cp "$NODE_POOL_CONFIG" "$WORK/node-pool.json"
+    "$JQ" -e '.version == 1 and (.providersYaml | type == "string" and length > 0) and (.groupsYaml | type == "string" and length > 0)' "$WORK/node-pool.json" >/dev/null
+    POOL_PROVIDERS="$WORK/pool-providers.yaml"
+    POOL_GROUPS="$WORK/pool-groups.yaml"
+    "$JQ" -r '.providersYaml' "$WORK/node-pool.json" > "$POOL_PROVIDERS"
+    "$JQ" -r '.groupsYaml' "$WORK/node-pool.json" > "$POOL_GROUPS"
+fi
+"$PREFIX/bin/awk" -v desired_mode="$MODE" -v routing_policy="$ROUTING_POLICY" -v domain_policy_file="$DOMAIN_POLICY_SNAPSHOT" -v pool_provider_file="$POOL_PROVIDERS" -v pool_group_file="$POOL_GROUPS" '
 function top_level(line) { return line ~ /^[A-Za-z0-9_-]+:[[:space:]]*/ }
-function emit_proxy_groups(indent, child) {
+function emit_pool_providers(provider_line) {
+    while ((getline provider_line < pool_provider_file) > 0) print "  " provider_line
+    close(pool_provider_file)
+}
+function emit_proxy_groups(indent, child, group_line) {
+    if (pool_group_file != "") {
+        while ((getline group_line < pool_group_file) > 0) print indent group_line
+        close(pool_group_file)
+        return
+    }
     child=indent "  "
     metadata_filter="(?i)剩余|流量[:：]|到期|过期|有效期|重置|官网|订阅[:：]|套餐|余额|traffic[[:space:]]*(left|remain(ing)?)|quota[[:space:]]*(left|remain(ing)?)|expire(d|s)?|expiry|reset[[:space:]]*(date|day)|official[[:space:]]*(site|website)"
     print indent "- name: \"家庭RULE自动\""
@@ -433,6 +480,16 @@ BEGIN {
         if (top_level($0)) skip=0
         else next
     }
+    if (pool_provider_file != "" && $0 ~ /^proxy-providers:[[:space:]]*/) {
+        if ($0 !~ /^proxy-providers:[[:space:]]*(#.*)?$/) {
+            print "node pool requires block-style proxy-providers" > "/dev/stderr"
+            exit 1
+        }
+        print "proxy-providers:"
+        emit_pool_providers()
+        pool_provider=1
+        next
+    }
     if ($0 ~ /^proxy-groups:[[:space:]]*/) {
         print "proxy-groups:"
         emit_proxy_groups("  ")
@@ -490,6 +547,10 @@ BEGIN {
     print
 }
 END {
+    if (pool_provider_file != "" && !pool_provider) {
+        print "proxy-providers:"
+        emit_pool_providers()
+    }
     if (!groups) { print "proxy-groups:"; emit_proxy_groups("  ") }
     if (!mixed) print "mixed-port: 17890"
     if (!port) print "port: 0"
@@ -521,7 +582,7 @@ END {
 
 # Append the complete locally managed policy. No subscription rule survives.
 WITH_RULES="$WORK/with-rules.yaml"
-"$PREFIX/bin/awk" -v routing_policy="$ROUTING_POLICY" '
+"$PREFIX/bin/awk" -v routing_policy="$ROUTING_POLICY" -v tcp_only_file="$TCP_ONLY_SNAPSHOT" '
 function emit_managed_rules(indent) {
     # Private subnets & Tailscale direct bypass
     print indent "- IP-CIDR,127.0.0.0/8,DIRECT,no-resolve"
@@ -532,15 +593,18 @@ function emit_managed_rules(indent) {
     print indent "- IP-CIDR6,fe80::/10,DIRECT,no-resolve"
     print indent "- IP-CIDR6,fd00::/8,DIRECT,no-resolve"
 
+    for (i=1; i<=tcp_only_count; i++) {
+        print indent "- AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX," tcp_only_domains[i] ")),REJECT"
+    }
+
     # Telegram clients commonly use MTProto connections to literal IP
     # addresses, so domain suffixes alone do not cover the mobile app.
     print indent "- IP-CIDR,91.108.0.0/16,家庭RULE,no-resolve"
     print indent "- IP-CIDR,95.161.64.0/20,家庭RULE,no-resolve"
     print indent "- IP-CIDR,149.154.160.0/20,家庭RULE,no-resolve"
 
-    # Antigravity shares the Japanese automatic exit with other AI services,
-    # while the general household group can select any
-    # subscription node. The routing policy decides the fallback.
+    # Antigravity and Gemini share their independently selectable Google AI
+    # exit. ChatGPT and household traffic keep their own group choices.
     for (i=1; i<=antigravity_domain_count; i++) {
         print indent "- DOMAIN-SUFFIX," antigravity_domains[i] ",Antigravity"
     }
@@ -557,6 +621,10 @@ function emit_managed_rules(indent) {
         print indent "- GEOSITE,CN,DIRECT"
         print indent "- GEOIP,CN,DIRECT"
     }
+}
+BEGIN {
+    while ((getline domain < tcp_only_file) > 0) tcp_only_domains[++tcp_only_count]=domain
+    close(tcp_only_file)
 }
 NR == FNR {
     policy=$1

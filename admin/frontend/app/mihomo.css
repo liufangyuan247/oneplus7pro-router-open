@@ -88,6 +88,11 @@
 
 .subscription-section-heading { gap: 12px; flex-wrap: wrap; }
 .subscription-heading-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.btn-pool-relay { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; border: 1px solid #48d8e6; border-radius: 11px; padding: 10px 15px; background: linear-gradient(135deg, #176477, #134d59); color: #efffff; font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 16px #24c5d825; }
+.btn-pool-relay span { padding: 3px 7px; border-radius: 6px; background: #071b2855; color: #a5f4dc; font-size: 10px; }
+.btn-pool-relay:hover:not(:disabled) { background: linear-gradient(135deg, #1c7c90, #176474); border-color: #8aeef5; }
+.btn-pool-relay:focus-visible { outline: 2px solid #a5f7ff; outline-offset: 3px; }
+.btn-pool-relay:disabled { cursor: wait; opacity: .6; }
 .btn-jump-add-sub { appearance: none; border: 1px solid #2ea3b5; background: linear-gradient(135deg, #134452, #123e39); color: #8af3dc; border-radius: 999px; padding: 7px 14px; font-size: 10.5px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: all .18s; box-shadow: 0 4px 14px #0000002b; }
 .btn-jump-add-sub:hover { border-color: #4ce3d8; background: linear-gradient(135deg, #185566, #164d47); color: #f0fffc; transform: translateY(-1px); }
 

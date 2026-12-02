@@ -666,6 +666,13 @@ func (s *Server) getMihomoProxies() (mihomoProxiesData, error) {
 	return data, err
 }
 
+func speedTestHouseholdGroup(data mihomoProxiesData) string {
+	if _, exists := data.Proxies[poolHouseholdGroup]; exists {
+		return poolHouseholdGroup
+	}
+	return speedTestProductionGroup
+}
+
 func (s *Server) getSubscriptionIdentity() string {
 	content, err := os.ReadFile(filepath.Join(s.data, "mihomo", "subscription.url"))
 	if err == nil && len(content) > 0 {
@@ -885,7 +892,7 @@ func (s *Server) runSpeedTestWorker(ctx context.Context, job *MihomoSpeedTestJob
 
 	// Identify initial production concrete node in 家庭RULE
 	initialProductionNode := ""
-	if prodGroup, ok := proxiesData.Proxies[speedTestProductionGroup]; ok {
+	if prodGroup, ok := proxiesData.Proxies[speedTestHouseholdGroup(proxiesData)]; ok {
 		curr := prodGroup.Now
 		for i := 0; i < 5; i++ {
 			if next, ok := proxiesData.Proxies[curr]; ok && len(next.All) > 0 && next.Now != "" {
@@ -1365,7 +1372,8 @@ func (s *Server) mihomoSpeedTestApply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify node belongs to 家庭RULE
-	prodGroup, ok := proxiesData.Proxies[speedTestProductionGroup]
+	productionGroup := speedTestHouseholdGroup(proxiesData)
+	prodGroup, ok := proxiesData.Proxies[productionGroup]
 	if !ok {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "家庭RULE组不存在"})
 		return
@@ -1385,7 +1393,7 @@ func (s *Server) mihomoSpeedTestApply(w http.ResponseWriter, r *http.Request) {
 	oldNode := prodGroup.Now
 
 	// Apply node to 家庭RULE
-	if err := s.mihomoRequest("PUT", "/proxies/"+url.PathEscape(speedTestProductionGroup), map[string]string{"name": body.Node}, nil); err != nil {
+	if err := s.mihomoRequest("PUT", "/proxies/"+url.PathEscape(productionGroup), map[string]string{"name": body.Node}, nil); err != nil {
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "切换家庭RULE节点失败"})
 		return
 	}

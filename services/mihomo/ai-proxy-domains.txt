@@ -1,4 +1,4 @@
-# AI services use the dedicated AI group with Japanese-only nodes.
+# ChatGPT and other AI services use the independently selectable ChatGPT group.
 # One parent domain per line; DOMAIN-SUFFIX also covers subdomains.
 
 # OpenAI / ChatGPT / Codex
@@ -6,13 +6,6 @@ openai.com
 chatgpt.com
 oaistatic.com
 oaiusercontent.com
-
-# Google AI (Antigravity-specific domains are managed separately)
-generativeai.googleapis.com
-generativelanguage.googleapis.com
-ai.google.dev
-aistudio.google.com
-gemini.google.com
 
 # Other AI assistants
 anthropic.com

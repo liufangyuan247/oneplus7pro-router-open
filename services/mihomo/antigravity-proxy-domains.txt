@@ -1,4 +1,4 @@
-# Google Antigravity uses the dedicated Japan-only Antigravity group.
+# Google Antigravity and Gemini use the Antigravity group (Japan by default).
 # One parent domain per line; DOMAIN-SUFFIX also covers subdomains.
 
 cloudcode-pa.googleapis.com
@@ -7,3 +7,26 @@ daily-cloudcode-pa.sandbox.googleapis.com
 oauth2.googleapis.com
 antigravity-unleash.goog
 antigravity-hub-auto-updater-974169037036.us-central1.run.app
+
+# Gemini / Google AI Studio and API
+generativeai.googleapis.com
+generativelanguage.googleapis.com
+ai.google.dev
+aistudio.google.com
+gemini.google.com
+makersuite.google.com
+alkalimakersuite-pa.clients6.google.com
+aistudio-pa.clients6.google.com
+webchannel-alkalimakersuite-pa.clients6.google.com
+alkalicore-pa.clients6.google.com
+geminiweb-pa.clients.google.com
+geminiweb-pa.clients6.google.com
+appsgenaiserver-pa.clients.google.com
+appsgenaiserver-pa.clients6.google.com
+appsgenaiserver-pa.googleapis.com
+robinfrontend-pa.googleapis.com
+proactivebackend-pa.googleapis.com
+geller-pa.googleapis.com
+gemini.gstatic.com
+bard.google.com
+gemini.google

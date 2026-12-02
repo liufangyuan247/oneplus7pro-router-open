@@ -32,22 +32,80 @@ excluded from the TUN. The root network manager only maintains PPPoE, DHCP,
 firewalling and the physical fail-open route; it no longer launches the
 `op7proxy` / `op7codex` sing-box instances or policy tables 101/102.
 
-`AI-日本自动` latency-tests all Japanese subscription nodes and selects the
-fastest healthy exit. The `AI` group exposes that automatic choice, `DIRECT`,
-and all individual Japanese subscription nodes.
-`Antigravity` defaults to `AI-日本自动` and also exposes individual Japanese
-subscription nodes. Both AI services therefore keep the same region across
-subscription changes without retaining a provider-specific US selection.
-Google's Antigravity API can reject a US-labelled exit even when public IP
-databases report the US; verify real API generation before trusting a node.
-`家庭RULE自动` tests every subscription node, while `家庭RULE` exposes that
-automatic choice, `DIRECT`, and every individual subscription node.
+Router Admin keeps each subscription as an independent source with its own
+update schedule and raw node cache. "加入总池" includes that source in
+the shared candidate pool; multiple sources can be included at once. Removing
+a source from the pool preserves its subscription, cache and update settings.
+The last included source cannot be removed. Subscription rules are discarded;
+the router continues to use its locally managed domain and routing policy.
+
+In pool mode, the actual Mihomo group names are numbered for Dashboard order:
+`01 家庭`, `02 ChatGPT`, `03 Antigravity`, `04 家庭自动`, `05 日本自动`, followed
+by regional groups `11 日本` through `19 其他`. The first two selectors can
+independently select all included nodes, regional fallback groups, the household
+automatic group, or `DIRECT`. No selector is permanently pinned to a VPS.
+Hidden compatibility aliases `家庭RULE`, `AI`, and `Antigravity` point to the
+numbered household, ChatGPT and Antigravity selectors, preserving existing
+listener, DNS and domain-policy references. The benchmark group is also hidden
+in Dashboard. Mihomo's built-in `GLOBAL` retains its reserved name.
+`03 Antigravity` selects `05 日本自动` or an individual Japanese pool node.
+`05 日本自动` only falls back between nodes explicitly listed in the private
+`antigravity-verified-nodes.json`; absent verified nodes, it rejects traffic.
+Verify real Antigravity generation before adding an exit to this list, since
+a Japanese label or public geolocation alone does not establish API support.
+
+Pool nodes display `[subscription name] original node name`; sources with the
+same name also display their IDs to avoid collisions. Region groups use the
+original node name, ignoring the obsolete `(JP-compatible)` VPS suffix. Node
+credentials and subscription URLs stay in the private per-source caches.
+File providers reuse the existing Mihomo core; no additional core is required.
 
 CPA currently uses `proxy-url: "http://127.0.0.1:17891"` as an explicit,
 loopback-only migration bridge for Codex. Each Antigravity auth file overrides
 that default with `proxy_url: "http://127.0.0.1:17892"`. Both providers use the
 same Mihomo core but independent selectors, and neither listener is exposed to
 the LAN.
+
+The backend atomically writes `node-pool.json` with file-provider definitions,
+group YAML and a credential-free node catalog. The updater snapshots this
+manifest before generating and validating a candidate. Pool membership changes
+use existing caches and hot-reload only after native validation; failures restore
+the previous manifest and active URL. Valid explicit selector choices survive
+reloads and subscription renames. Updating an excluded source only refreshes its
+cache; updating an included source also rebuilds the pool. With no pool manifest,
+the updater retains the legacy single-subscription configuration.
+
+In pool mode, "统一订阅中转" shares one revocable `/sub/pool/...` link for
+other Mihomo / Clash Verge clients. It packages only included sources, the
+applied numbered groups, and the router's locally managed rules and DNS policy.
+File providers are flattened to inline nodes with their protocol credentials;
+clients do not need the router's cache paths or original subscription URLs.
+Android interface bindings, TUN routing, listeners and controller credentials
+are omitted. New clients default to the router's current selector choices;
+existing clients can keep their own choices. The link stays stable as the pool
+or policy changes, and clients receive new content on their next refresh.
+Enabling unified relay revokes the former per-source relay capabilities. Source
+updates remain independent; reading the relay never fetches upstream sources
+or reloads the router. Relay URLs contain credentials and are only shown in
+authenticated management; ordinary subscription lists expose enabled status.
+
+Portable relay configurations reference the numbered selectors directly in
+groups, rules and DNS policy. The three hidden compatibility aliases remain
+router-internal and are omitted from client subscriptions. Use rule mode in
+FlClash so household, ChatGPT and Antigravity traffic follow their respective
+selectors; selecting a group in its UI only edits that group's choice.
+Gemini web, AI Studio and Gemini App backend domains share the Antigravity
+policy and its verified Japanese exits. ChatGPT keeps its independent selector.
+Clients using Mihomo's embedded Tailscale node must still supply their own
+Tailscale access rules as prepend rules; the relay cannot infer client-specific
+tailnet routes.
+Portable subscriptions enable `dns.direct-nameserver-follow-policy` so DIRECT
+connections honor client `nameserver-policy` overrides, including corporate
+domains resolved through the client's `system` DNS. They prepend
+`+.sankuai.com: system` to `nameserver-policy`, ahead of GeoSite policies, and
+`DOMAIN-SUFFIX,sankuai.com,DIRECT` to routing rules. Explicit YAML serialization
+preserves this DNS priority despite map key sorting. The corporate network or
+VPN must provide the corresponding DNS and network access on that client.
 
 DNS uses dedicated domestic resolvers for proxy-node hostnames. Overseas DoH
 fallbacks are explicitly bound to `ppp0`, avoiding a proxy/DNS bootstrap loop.
@@ -76,6 +134,8 @@ invariants remain immediately actionable.
 - Config and selection cache: `~/router-data/mihomo`
 - Subscription list: `~/router-data/mihomo/subscriptions.json`
 - Per-subscription raw caches: `~/router-data/mihomo/subscription-cache/*.yaml`
+- Included-source manifest: `~/router-data/mihomo/node-pool.json`
+- Verified Antigravity exits: `~/router-data/mihomo/antigravity-verified-nodes.json`
 - Active subscription URL: `~/router-data/mihomo/subscription.url`
 - Background-updater raw cache: `~/router-data/mihomo/active-subscription.raw.yaml`
 - Last known-good config: `~/router-data/mihomo/config.last-good.yaml`
@@ -152,6 +212,19 @@ policies:
 
 Both policies send Telegram's MTProto IPv4 ranges to `家庭RULE`, because the
 mobile app commonly connects to literal IP addresses instead of hostnames.
+
+On a lossy provider, browser QUIC can perform much worse than TCP download
+tests. Optional `tcp-only-domains.txt` lists domain suffixes whose UDP/443
+connections should be rejected so browsers retry HTTPS over TCP. Other ports
+and TCP connections retain their existing policy. Blank lines and comments are
+accepted; invalid domains fail validation before the live config changes.
+To limit this override to one provider, put that provider's exact source URL
+in `tcp-only-subscription.url`. Without this scope file, it applies to all
+subscriptions. Both files live under `~/router-data/mihomo`, stay private, and
+survive subscription updates and reboot. For example, `googlevideo.com` and
+`youtube.com` can enable a YouTube fallback without disabling UDP for games,
+calls, or other sites.
+
 `cn-direct` preserves the deployed selective fake-IP behavior: AI and explicit
 force-proxy domains keep fake mappings, while mainland and previously unknown
 overseas domains receive real answers. Mainland domains use domestic resolvers;

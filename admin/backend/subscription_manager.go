@@ -32,6 +32,7 @@ type SubscriptionNodeInfo struct {
 	Type   string `json:"type,omitempty"`
 	Server string `json:"server,omitempty"`
 	Port   string `json:"port,omitempty"`
+	Region string `json:"region,omitempty"`
 }
 
 func fileExistsNonEmpty(path string) bool {
@@ -80,6 +81,7 @@ func parseSubscriptionNodes(path string) ([]SubscriptionNodeInfo, error) {
 			Type:   strings.ToLower(scalarText(proxy["type"])),
 			Server: scalarText(proxy["server"]),
 			Port:   scalarText(proxy["port"]),
+			Region: poolNodeRegion(name),
 		})
 		if len(nodes) >= 1000 {
 			break
@@ -134,7 +136,7 @@ func atomicCopyFile(source, target string, mode os.FileMode) error {
 // important: after editing an active subscription URL, its old running config
 // must not be mistaken for a cache of the new URL.
 func (s *Server) migrateActiveSubscriptionCache(store *SubscriptionStore) bool {
-	if store == nil || store.ActiveID == "" {
+	if store == nil || store.ActiveID == "" || store.PoolMode {
 		return false
 	}
 	for i := range store.Items {
@@ -325,6 +327,7 @@ func (s *Server) mihomoSubscriptionsV2(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		jsonOut(w, http.StatusOK, s.publicSubscriptions(store))
 	case http.MethodPost:
+		previous := copySubscriptionStore(store)
 		var body struct {
 			Name              string `json:"name"`
 			URL               string `json:"url"`
@@ -372,30 +375,36 @@ func (s *Server) mihomoSubscriptionsV2(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return
 		}
+		store.Items = append(store.Items, item)
 		if store.ActiveID == "" {
-			if err := s.activateCachedSubscription(&item); err != nil {
+			joined := true
+			store.Items[len(store.Items)-1].PoolEnabled = &joined
+			if err := s.applyNodePool(previous, store); err != nil {
 				_ = os.Remove(s.subscriptionCachePath(item.ID))
 				jsonOut(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 				return
 			}
-			store.ActiveID = item.ID
+			store, _ = s.loadSubscriptionStore()
+			jsonOut(w, http.StatusOK, s.publicSubscriptions(store))
+			return
 		}
-		store.Items = append(store.Items, item)
 		if err := s.saveSubscriptionStore(store); err != nil {
 			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "订阅已获取，但列表保存失败"})
 			return
 		}
 		jsonOut(w, http.StatusOK, s.publicSubscriptions(store))
 	case http.MethodPatch:
+		previous := copySubscriptionStore(store)
 		var body struct {
 			ID                string `json:"id"`
 			Action            string `json:"action"`
+			PoolEnabled       *bool  `json:"poolEnabled,omitempty"`
 			Name              string `json:"name,omitempty"`
 			URL               string `json:"url,omitempty"`
 			AutoUpdateEnabled *bool  `json:"autoUpdateEnabled,omitempty"`
 			AutoUpdateHours   *int   `json:"autoUpdateHours,omitempty"`
 		}
-		if decodeJSON(r, &body) != nil || (body.Action != "activate" && body.Action != "update" && body.Action != "edit") {
+		if decodeJSON(r, &body) != nil || (body.Action != "activate" && body.Action != "update" && body.Action != "edit" && body.Action != "pool") {
 			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "无效订阅操作"})
 			return
 		}
@@ -411,6 +420,28 @@ func (s *Server) mihomoSubscriptionsV2(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		item := &store.Items[index]
+		if body.Action == "pool" || (body.Action == "activate" && store.PoolMode) {
+			if body.Action == "pool" && body.PoolEnabled == nil {
+				jsonOut(w, http.StatusBadRequest, map[string]string{"error": "请指定是否加入总池"})
+				return
+			}
+			for i := range store.Items {
+				enabled := subscriptionInPool(previous, store.Items[i])
+				store.Items[i].PoolEnabled = &enabled
+			}
+			enabled := true
+			if body.PoolEnabled != nil {
+				enabled = *body.PoolEnabled
+			}
+			store.Items[index].PoolEnabled = &enabled
+			if err := s.applyNodePool(previous, store); err != nil {
+				jsonOut(w, http.StatusConflict, map[string]string{"error": err.Error()})
+				return
+			}
+			store, _ = s.loadSubscriptionStore()
+			jsonOut(w, http.StatusOK, s.publicSubscriptions(store))
+			return
+		}
 		switch body.Action {
 		case "edit":
 			name, err := validateSubscriptionName(body.Name, item.Name)
@@ -423,6 +454,10 @@ func (s *Server) mihomoSubscriptionsV2(w http.ResponseWriter, r *http.Request) {
 				nextURL, err := validateSubscriptionURL(body.URL)
 				if err != nil {
 					jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+				if store.PoolMode && subscriptionInPool(store, *item) && nextURL != item.URL {
+					jsonOut(w, http.StatusConflict, map[string]string{"error": "请先将此订阅移出总池，再修改订阅链接"})
 					return
 				}
 				item.URL = nextURL
@@ -438,7 +473,7 @@ func (s *Server) mihomoSubscriptionsV2(w http.ResponseWriter, r *http.Request) {
 				item.AutoUpdateHours = *body.AutoUpdateHours
 			}
 		case "update":
-			if err := s.refreshSubscription(item, item.ID == store.ActiveID); err != nil {
+			if err := s.refreshSubscription(item, !store.PoolMode && item.ID == store.ActiveID); err != nil {
 				jsonOut(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 				return
 			}
@@ -450,6 +485,15 @@ func (s *Server) mihomoSubscriptionsV2(w http.ResponseWriter, r *http.Request) {
 				}
 				store.ActiveID = item.ID
 			}
+		}
+		if store.PoolMode && subscriptionInPool(store, *item) && (body.Action == "update" || item.Name != previous.Items[index].Name) {
+			if err := s.applyNodePool(previous, store); err != nil {
+				jsonOut(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+				return
+			}
+			store, _ = s.loadSubscriptionStore()
+			jsonOut(w, http.StatusOK, s.publicSubscriptions(store))
+			return
 		}
 		if err := s.saveSubscriptionStore(store); err != nil {
 			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "保存订阅状态失败"})
@@ -467,6 +511,19 @@ func (s *Server) mihomoSubscriptionsV2(w http.ResponseWriter, r *http.Request) {
 		}
 		if index < 0 {
 			jsonOut(w, http.StatusNotFound, map[string]string{"error": "订阅不存在"})
+			return
+		}
+		if store.PoolMode {
+			previous := copySubscriptionStore(store)
+			cachePath := s.subscriptionCachePath(id)
+			store.Items = append(store.Items[:index:index], store.Items[index+1:]...)
+			if err := s.applyNodePool(previous, store); err != nil {
+				jsonOut(w, http.StatusConflict, map[string]string{"error": err.Error()})
+				return
+			}
+			_ = os.Remove(cachePath)
+			store, _ = s.loadSubscriptionStore()
+			jsonOut(w, http.StatusOK, s.publicSubscriptions(store))
 			return
 		}
 		if store.ActiveID == id {

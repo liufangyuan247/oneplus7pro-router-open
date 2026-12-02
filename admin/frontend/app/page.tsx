@@ -252,6 +252,22 @@ type MihomoProxyGroup = {
   now: string;
   all: string[];
 };
+const mihomoGroupLabels: Record<string, string> = {
+  家庭RULE: "01 家庭",
+  ChatGPT: "02 ChatGPT",
+  Antigravity: "03 Antigravity",
+  家庭RULE自动: "04 家庭自动",
+  "AI-日本自动": "05 日本自动",
+  GLOBAL: "06 全局",
+};
+function mihomoGroupLabel(name: string): string {
+  return mihomoGroupLabels[name] ?? name;
+}
+function compareMihomoGroups(a: MihomoProxyGroup, b: MihomoProxyGroup): number {
+  return mihomoGroupLabel(a.name).localeCompare(mihomoGroupLabel(b.name), "zh-CN", {
+    numeric: true,
+  });
+}
 type MihomoMetrics = {
   downloadTotal: number;
   uploadTotal: number;
@@ -336,6 +352,7 @@ type SubscriptionItem = {
   needsUpdate: boolean;
   relayEnabled?: boolean;
   active: boolean;
+  poolEnabled?: boolean;
   autoUpdateEnabled?: boolean;
   autoUpdateHours?: number;
   nextAutoUpdateAt?: string;
@@ -347,12 +364,16 @@ type SubscriptionNodeInfo = {
   type?: string;
   server?: string;
   port?: string;
+  region?: string;
 };
 type SubscriptionList = {
   activeId: string;
   items: SubscriptionItem[];
   autoUpdateHours: number;
   autoUpdateEnabled?: boolean;
+  poolMode?: boolean;
+  poolRelayEnabled?: boolean;
+  pool?: { enabled: boolean; nodeCount?: number; regions?: Record<string, number>; error?: string };
 };
 type SubscriptionInfo = {
   configured: boolean;
@@ -3382,6 +3403,7 @@ function MihomoManager({
   const [newSubInterval, setNewSubInterval] = useState(6);
   const [viewingSubscription, setViewingSubscription] = useState<SubscriptionItem | null>(null);
   const [relayingSubscription, setRelayingSubscription] = useState<SubscriptionItem | null>(null);
+  const [showPoolRelay, setShowPoolRelay] = useState(false);
   const [subscriptionNodes, setSubscriptionNodes] = useState<SubscriptionNodeInfo[]>([]);
   const [subscriptionNodesError, setSubscriptionNodesError] = useState("");
   const [editingSubscription, setEditingSubscription] = useState<SubscriptionItem | null>(null);
@@ -3723,7 +3745,7 @@ function MihomoManager({
           item.name === group.name ? { ...item, now: proxy } : item,
         ),
       );
-      setNotice(`“${group.name}”已切换到“${proxy}”`);
+      setNotice(`“${mihomoGroupLabel(group.name)}”已切换到“${mihomoGroupLabel(proxy)}”`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "节点切换失败");
     } finally {
@@ -3896,7 +3918,7 @@ function MihomoManager({
 
   const subscriptionAction = async (
     item: SubscriptionItem,
-    action: "activate" | "update",
+    action: "pool" | "update",
   ) => {
     setBusy(`${action}-${item.id}`);
     try {
@@ -3906,20 +3928,21 @@ function MihomoManager({
         body: JSON.stringify({
           id: item.id,
           action,
+          poolEnabled: action === "pool" ? !(item.poolEnabled ?? item.active) : undefined,
         }),
       });
       if (!response.ok)
         throw new Error(
-          await responseError(response, action === "activate" ? "启用订阅失败" : "更新订阅失败"),
+          await responseError(response, action === "pool" ? "调整总池失败" : "更新订阅失败"),
         );
       const nextSubscriptions = (await response.json()) as SubscriptionList;
       setSubscriptions(nextSubscriptions);
       setNotice(
-        action === "activate"
-          ? `已启用订阅“${item.name}”`
-          : item.active
-            ? "当前订阅已更新并重新加载"
-            : `订阅“${item.name}”已更新，当前订阅未切换`,
+        action === "pool"
+          ? `订阅“${item.name}”已${(item.poolEnabled ?? item.active) ? "移出" : "加入"}总池`
+          : (item.poolEnabled ?? item.active)
+            ? "订阅已更新，总池节点已重新加载"
+            : `订阅“${item.name}”缓存已更新`,
       );
       finishLater();
     } catch (error) {
@@ -4101,13 +4124,9 @@ function MihomoManager({
             onClick={() => jumpToAddSubscription(!subscriptions.items.length)}
           >
             {(() => {
-              const activeItem = subscriptions.items.find((item) => item.active);
-              if (!activeItem) return "未启用订阅 · 点击添加";
-              const policyText =
-                activeItem.autoUpdateEnabled !== false
-                  ? `${activeItem.autoUpdateHours || 6}h 自动更新`
-                  : "仅手动更新";
-              return `${activeItem.name} (${policyText})`;
+              const joined = subscriptions.items.filter((item) => item.poolEnabled ?? item.active);
+              if (!joined.length) return "总池暂无订阅 · 点击添加";
+              return `总池 · ${joined.length} 个订阅${subscriptions.pool?.nodeCount != null ? ` · ${subscriptions.pool.nodeCount} 个节点` : ""}`;
             })()}
           </button>
         </span>
@@ -4251,10 +4270,10 @@ function MihomoManager({
           </button>
         </div>
         <div className="proxy-group-grid">
-          {groups.map((group) => (
+          {[...groups].sort(compareMihomoGroups).map((group) => (
             <label key={group.name}>
               <span>
-                <strong>{group.name}</strong>
+                <strong>{mihomoGroupLabel(group.name)}</strong>
                 <small>{group.type}</small>
               </span>
               <select
@@ -4264,7 +4283,7 @@ function MihomoManager({
               >
                 {group.all.map((proxy) => (
                   <option key={proxy} value={proxy}>
-                    {proxy}
+                    {mihomoGroupLabel(proxy)}
                     {delays[proxy] ? ` · ${delays[proxy]} ms` : ""}
                   </option>
                 ))}
@@ -4458,7 +4477,7 @@ function MihomoManager({
                 </thead>
                 <tbody>
                   {speedTestJob.results.map((r) => {
-                    const currentProductionNode = resolveConcreteNode("家庭RULE", groups);
+                    const currentProductionNode = resolveConcreteNode(groups.some((group) => group.name === "01 家庭") ? "01 家庭" : "家庭RULE", groups);
                     const isWinner = speedTestJob.recommendedNode === r.node;
                     const isCurrent = r.node === currentProductionNode;
                     const prelimRun = r.runs?.find((run) => run.stage === "preliminary");
@@ -4648,10 +4667,17 @@ function MihomoManager({
         <article className="panel mihomo-section section-page-first">
           <div className="section-heading small subscription-section-heading">
             <div>
-              <p className="eyebrow">配置来源 · 独立更新策略</p>
+              <p className="eyebrow">订阅来源 · 独立更新 · 总池候选</p>
               <h2>订阅管理</h2>
             </div>
             <div className="subscription-heading-actions">
+              {subscriptions.poolMode && (
+                <button type="button" className="btn-pool-relay" disabled={Boolean(busy)} onClick={() => setShowPoolRelay(true)}>
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="6" height="6" rx="1" /><rect x="15" y="3" width="6" height="6" rx="1" /><rect x="3" y="15" width="6" height="6" rx="1" /><path d="M15 15h3v3h3v3h-6v-3M12 3v6M3 12h6M12 12h3M21 12v3" /></svg>
+                  统一订阅中转
+                  <span>{subscriptions.poolRelayEnabled ? "已开启" : "未开启"}</span>
+                </button>
+              )}
               <span className="count-badge">
                 {subscriptions.items.length} 个订阅
                 {subscriptions.items.length > 0 &&
@@ -4670,20 +4696,29 @@ function MihomoManager({
             </div>
           </div>
 
+          {subscriptions.pool?.enabled && (
+            <p className="subscription-edit-tip">
+              总池 {subscriptions.pool.nodeCount ?? 0} 个节点
+              {Object.entries(subscriptions.pool.regions || {}).map(([region, count]) => ` · ${region} ${count}`)}
+              。家庭、ChatGPT 和 Antigravity 可分别选择节点或地区分组。
+              其他设备使用「统一订阅中转」，即可订阅总池、分组和本地分流策略。
+              {subscriptions.pool.error && ` ${subscriptions.pool.error}`}
+            </p>
+          )}
           {subscriptions.items.length > 0 ? (
             <div className="subscription-list">
               {subscriptions.items.map((item) => (
                 <section
-                  className={`subscription-card ${item.active ? "active" : ""}`}
+                  className={`subscription-card ${(item.poolEnabled ?? item.active) ? "active" : ""}`}
                   key={item.id}
                 >
                   <div className="subscription-card-copy">
                     <div>
                       <strong>{item.name}</strong>
-                      {item.active && (
-                        <span className="active-subscription">当前使用</span>
+                      {(item.poolEnabled ?? item.active) && (
+                        <span className="active-subscription">已加入总池</span>
                       )}
-                      {item.relayEnabled && <span className="active-subscription">中转已开启</span>}
+                      {!subscriptions.poolMode && item.relayEnabled && <span className="active-subscription">中转已开启</span>}
                       <span
                         className={`subscription-autoupdate-badge ${
                           item.autoUpdateEnabled !== false ? "enabled" : "disabled"
@@ -4711,22 +4746,20 @@ function MihomoManager({
                     </small>
                   </div>
                   <div className="subscription-card-actions">
-                    <button
+                    {!subscriptions.poolMode && <button
                       type="button"
                       disabled={Boolean(busy)}
                       onClick={() => setRelayingSubscription(item)}
                     >
                       订阅中转
+                    </button>}
+                    <button
+                      type="button"
+                      disabled={Boolean(busy) || (!(item.poolEnabled ?? item.active) && !item.cached)}
+                      onClick={() => subscriptionAction(item, "pool")}
+                    >
+                      {busy === `pool-${item.id}` ? "应用中…" : (item.poolEnabled ?? item.active) ? "移出总池" : "加入总池"}
                     </button>
-                    {!item.active && (
-                      <button
-                        type="button"
-                        disabled={Boolean(busy) || !item.cached}
-                        onClick={() => subscriptionAction(item, "activate")}
-                      >
-                        {busy === `activate-${item.id}` ? "启用中…" : "启用"}
-                      </button>
-                    )}
                     <button
                       type="button"
                       disabled={Boolean(busy)}
@@ -4764,7 +4797,7 @@ function MihomoManager({
             <div className="subscription-empty">
               <strong>还没有任何订阅</strong>
               <span>
-                在下方「添加新订阅」卡片中粘贴订阅链接，系统会自动下载并校验节点；首个订阅将自动启用。
+                在下方「添加新订阅」卡片中粘贴订阅链接，系统会自动下载并校验节点；首个订阅将默认加入候选。
               </span>
             </div>
           )}
@@ -4883,6 +4916,14 @@ function MihomoManager({
             每个订阅均可独立配置自动更新周期（点击任意订阅卡片右侧「编辑」可随时修改）；关闭自动更新后仅在手动点击「更新」时请求订阅源。完整 URL 只保存在手机本机，页面仅回显脱敏地址。
           </p>
         </article>
+      )}
+      {showPoolRelay && (
+        <SubscriptionRelay
+          id="pool"
+          name="统一节点池"
+          onClose={() => setShowPoolRelay(false)}
+          onChanged={() => { void loadMihomo(); }}
+        />
       )}
       {relayingSubscription && (
         <SubscriptionRelay
