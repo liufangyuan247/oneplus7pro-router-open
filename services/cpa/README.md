@@ -66,17 +66,27 @@ Re-running `install-cpa.sh` preserves an existing `config.yaml`, account files
 and keys. It only replaces the executable and regenerates credentials when
 they are absent or match the rejected weak bootstrap value.
 
-The current verified Android build is `v8.1.8-op7.2`, based on upstream
-`v8.1.8` (`dbe641f286a489ecb39e3c041c554371e6add864`). Its public build
-manifest is `build-info.v8.1.8-op7.2.json`; local changes are the Android `anet`
+The current verified Android build is `v8.1.11-op7.2`, based on upstream
+`v8.1.11` (`52532d8f3d082d21360a192c6d76c8783847de97`). Its public build
+manifest is `build-info.v8.1.11-op7.2.json`; local changes are the Android `anet`
 replacement and the model-prefix routing patch documented above. The deployed official
-Management Center page is `v1.29.2`, SHA256
-`b1b2785807c91cfea418fb0ae36607405140c639deef993174d62ba6cd6bcd74`.
+Management Center page is `v1.29.3`, SHA256
+`6021c019954d8c6ae8071740f81e9a7591e0cd946ed38f8cc546885e743d4516`.
 The model-prefix update was tested on an isolated listener before deployment,
 including exact/wildcard/fallback precedence and complete native Gemini streams.
 Wildcard maintenance replaces nine equivalent exact aliases with nine patterns;
 existing bare names remain routable. Other configuration and provider aliases
 are preserved. No additional resident proxy or polling loop is installed.
+
+The 2026-12-02 upgrade was cross-compiled on Windows and verified on an isolated
+Android listener before deployment. Native Gemini, the unknown-name prefix
+fallback, Claude Messages and Codex Responses all completed real streams both
+in isolation and on the production listener. The upgrade transaction preserved
+configuration, keys, account routing and network-service processes, and backed
+up the stopped OAuth/Bolt state together with the old binary and management
+page under `~/router-data/backups/cpa-related/20261202-120206-final`.
+Usage Keeper `v2.2.0-android` retained its existing login and continued collecting
+usage after the CPA restart.
 
 ## OpenAI API credits before Codex subscription usage
 

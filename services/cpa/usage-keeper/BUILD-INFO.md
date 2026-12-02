@@ -1,13 +1,14 @@
 # CPA Usage Keeper Android build
 
-- Upstream tag: `v2.1.2`
-- Upstream commit: `047ae17d6df33e643af054a47433ac7aec4179aa`
+- Upstream tag: `v2.2.0`
+- Upstream commit: `fdbce58d2701905ec6f79f56b305137f2c6c9b17`
 - Target: Android ARM64 (`android/arm64`, API 24+)
-- Build: native Go 1.27.4/CGO with Termux clang; frontend embedded in the binary
-- Binary: `build/cpa-usage-keeper-v2.1.2-android`
+- Build: Go 1.26.10/CGO, Android NDK r27c (API 24), cross-compiled on Windows;
+  official frontend embedded in the binary
+- Binary: `build/cpa-usage-keeper-v2.2.0-android`
 - Build manifest: `cpa-usage-keeper.build.json` beside the binary; stage it as
-  `~/.stage/cpa-usage-keeper-v2.1.2-android.build.json`
-- SHA-256: `56d53586237ef1b76c184b97222af71b0ffb85b46aa62e3b21d30119af2a4be7`
+  `~/.stage/cpa-usage-keeper-v2.2.0-android.build.json`
+- SHA-256: `0d0ca753a6610c13e1f909f90b812d9d7bc52bef45a389a0f3dd13885f410d39`
 - Phone service: `~/router-stack/services/cpa-usage-keeper`
 - Persistent data: `~/router-data/cpa-usage-keeper`
 - Web address: `http://192.168.2.1:8320`
@@ -65,7 +66,7 @@ CPA was first updated to `v8.0.67-op7.1`; its management page matches official
 Management Center `v1.27.3`. The pre-upgrade database is at
 `~/router-data/cpa-usage-keeper/install-backups/20261111-235030/app.db`.
 
-Upstream v2 removes local/community ranking and persists request costs. It
+Upstream v2.0 removed local/community ranking and persists request costs. It
 rebuilds historical summaries from retained request details; changing current
 pricing no longer changes historical costs automatically.
 
@@ -88,3 +89,19 @@ checking and an ID comparison retained all 1,058,046 pre-upgrade usage events.
 CPA was first updated to `v8.1.8-op7.2` with its model-prefix patch preserved;
 the official Management Center page is `v1.29.2`. The verified database backup
 is at `~/router-data/cpa-usage-keeper/install-backups/20261129-003427/app.db`.
+
+Deployment on 2026-12-02 updated v2.1.2 to v2.2.0. The overview-dimension and
+quota-history-statistics migrations completed. SQLite integrity and ID checks
+retained all 1,113,234 pre-upgrade events (1,056,571 active and 56,663 archived).
+The existing environment, application settings, API-key settings and login
+session were preserved. Authenticated readiness, version, overview, models
+and pricing checks passed; served JavaScript/CSS match the build byte for byte.
+Frontend typechecking, frontend tests, database migration tests and native
+Android quota tests passed. Compilation ran on Windows, with only the quota
+test executable run on the phone. The verified pre-upgrade database is at
+`~/router-data/cpa-usage-keeper/install-backups/20261202-113937/app.db`.
+The optional community ranking in v2.2 remains unenrolled.
+CPA was subsequently upgraded to `v8.1.11-op7.2` and Management Center to
+`v1.29.3`. Production Gemini, Claude and Codex streaming probes passed; Keeper
+readiness, the existing session and authenticated APIs passed again, with new
+usage events collected after the CPA restart.
