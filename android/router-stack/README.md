@@ -224,6 +224,12 @@ available.
 - The network manager and supervisor use atomic single-instance locks, adopt a
   verified existing dnsmasq during live updates, and leave an already-correct
   priority-9000 policy rule in place.
+- Steady-state reconciliation disables Wi-Fi only when `wlan0` reappears;
+  initial router activation still issues the disable command. Battery and
+  performance workers use shell builtins for one-line sysfs reads. Battery
+  thresholds, hysteresis, ten-second heartbeat and watchdog recovery are
+  unchanged. Tailscale checks executable inodes before using its upgrade-safe
+  `readlink` fallback, and measures log size without reading the whole log.
 - Double-tap and wake gestures are disabled to avoid the observed OnePlus
   infrared regulator imbalance warning during display wake.
 - The boot rollback guard is installed. Manager and supervisor candidates must

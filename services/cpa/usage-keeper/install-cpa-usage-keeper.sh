@@ -193,6 +193,9 @@ export HOME='/data/data/com.termux/files/home' PREFIX='/data/data/com.termux/fil
 export PATH='/data/data/com.termux/files/usr/bin:/system/bin'
 export TMPDIR='/data/data/com.termux/files/usr/tmp'
 export NO_PROXY='127.0.0.1,localhost,::1' no_proxy="$NO_PROXY"
+# SQLite quota-history row iteration is faster with one Go execution slot on
+# this Android host; keep an explicit operator override available.
+export GOMAXPROCS="${GOMAXPROCS:-1}"
 exec env -u LD_PRELOAD -u TERMUX_EXEC__PROC_SELF_EXE /system/bin/sh -c \
   "exec /data/data/com.termux/files/usr/bin/cpa-usage-keeper --env /data/data/com.termux/files/home/router-data/cpa-usage-keeper/.env"
 EOF

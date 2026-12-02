@@ -18,10 +18,23 @@ LOW=40
 HIGH=60
 INTERVAL=10
 
+read_value() {
+  read_result=''
+  { IFS= read -r read_result < "$1"; } 2>/dev/null || [ -n "$read_result" ]
+}
+
 read_config() {
   if [ -f "$CONF_FILE" ]; then
-    conf_low=$(awk -F= '$1=="LOW"||$1=="low"{print $2; exit}' "$CONF_FILE" 2>/dev/null)
-    conf_high=$(awk -F= '$1=="HIGH"||$1=="high"{print $2; exit}' "$CONF_FILE" 2>/dev/null)
+    conf_low=''
+    conf_high=''
+    conf_low_seen=0
+    conf_high_seen=0
+    while IFS='=' read -r conf_key conf_value || [ -n "$conf_key" ]; do
+      case "$conf_key" in
+        LOW|low) if [ "$conf_low_seen" = 0 ]; then conf_low=$conf_value; conf_low_seen=1; fi ;;
+        HIGH|high) if [ "$conf_high_seen" = 0 ]; then conf_high=$conf_value; conf_high_seen=1; fi ;;
+      esac
+    done < "$CONF_FILE"
     if valid_capacity "$conf_low" && valid_capacity "$conf_high" && [ "$conf_low" -lt "$conf_high" ]; then
       LOW=$conf_low
       HIGH=$conf_high
@@ -71,7 +84,7 @@ write_charge_state() {
   attempt=0
   while [ "$attempt" -lt 3 ]; do
     echo "$wanted" > "$DISABLE_CHARGE" 2>/dev/null || true
-    actual=$(cat "$DISABLE_CHARGE" 2>/dev/null)
+    read_value "$DISABLE_CHARGE"; actual=$read_result
     [ "$actual" = "$wanted" ] && return 0
     attempt=$((attempt + 1))
     sleep 1
@@ -90,7 +103,7 @@ write_status() {
   capacity=$4
   present=$5
   reason=$6
-  mkdir -p "$STATUS_DIR" 2>/dev/null || return 0
+  [ -d "$STATUS_DIR" ] || mkdir -p "$STATUS_DIR" 2>/dev/null || return 0
   tmp="$STATUS_FILE.tmp.$$"
   {
     echo "enabled=$enabled"
@@ -103,19 +116,21 @@ write_status() {
     echo "reason=$reason"
     echo "updated=$(date +%s)"
   } > "$tmp" 2>/dev/null || return 0
-  chmod 644 "$tmp" 2>/dev/null || true
   chown 10207:10207 "$tmp" 2>/dev/null || true
   mv -f "$tmp" "$STATUS_FILE" 2>/dev/null || true
 }
 
 (
+  # Status files remain world-readable with the same atomic replacement and
+  # Termux ownership; avoid a chmod subprocess on every heartbeat.
+  umask 022
   cleanup_done=0
   cleanup() {
     [ "$cleanup_done" = "1" ] && return 0
     cleanup_done=1
     allow_charging || true
-    capacity=$(cat "$CAPACITY" 2>/dev/null)
-    present=$(cat "$USB_PRESENT" 2>/dev/null)
+    read_value "$CAPACITY"; capacity=$read_result
+    read_value "$USB_PRESENT"; present=$read_result
     write_status 1 0 0 "${capacity:-unknown}" "${present:-unknown}" controller_exited
     rm -f "$PID_FILE"
   }
@@ -128,9 +143,9 @@ write_status() {
   watchdog_counter=0
   while true; do
     read_config
-    capacity=$(cat "$CAPACITY" 2>/dev/null)
-    present=$(cat "$USB_PRESENT" 2>/dev/null)
-    current=$(cat "$DISABLE_CHARGE" 2>/dev/null)
+    read_value "$CAPACITY"; capacity=$read_result
+    read_value "$USB_PRESENT"; present=$read_result
+    read_value "$DISABLE_CHARGE"; current=$read_result
 
     if [ ! -f "$ENABLE_FILE" ]; then
       allow_charging || true
@@ -167,10 +182,10 @@ write_status() {
     if [ "$current" != "$desired" ]; then
       write_charge_state "$desired" || true
     fi
-    actual=$(cat "$DISABLE_CHARGE" 2>/dev/null)
+    read_value "$DISABLE_CHARGE"; actual=$read_result
     if [ "$actual" != "$desired" ]; then
       allow_charging || true
-      actual=$(cat "$DISABLE_CHARGE" 2>/dev/null)
+      read_value "$DISABLE_CHARGE"; actual=$read_result
       write_status 1 0 0 "$capacity" "$present" write_failed
       printf '%s charge-state write failed desired=%s actual=%s; charging allowed\n' \
         "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$desired" "$actual"

@@ -50,7 +50,8 @@ write_if_changed() {
   path="$1"
   value="$2"
   [ -w "$path" ] || return 1
-  current="$(cat "$path" 2>/dev/null || true)"
+  current=''
+  { IFS= read -r current < "$path"; } 2>/dev/null || [ -n "$current" ] || true
   [ "$current" = "$value" ] || printf '%s\n' "$value" > "$path"
 }
 

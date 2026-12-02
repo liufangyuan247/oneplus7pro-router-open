@@ -105,3 +105,18 @@ CPA was subsequently upgraded to `v8.1.11-op7.2` and Management Center to
 `v1.29.3`. Production Gemini, Claude and Codex streaming probes passed; Keeper
 readiness, the existing session and authenticated APIs passed again, with new
 usage events collected after the CPA restart.
+
+Runtime tuning on 2026-12-02 sets `GOMAXPROCS=1` in the service entry point,
+with an explicit environment override available. A 45-second CPU profile
+identified quota-history row iteration and Go scheduling as the main steady
+background cost. A read-only benchmark replayed the same 25,392-event cycle
+at Go parallelism 8, 2 and 1 twice within one SQLite snapshot; all computed
+results matched. In the warm pass, CPU time fell from 1.303 seconds at 8 to
+0.217 seconds at 1, and elapsed time fell from 0.913 to 0.219 seconds. These
+measurements describe that computation, not whole-device power savings.
+Six concurrent authenticated overview requests passed after rollout, as did
+the existing session, readiness, model and pricing endpoints. The released
+binary, database schema, retained events and application configuration remain
+unchanged. Temporary diagnostic profiling was removed after collection.
+The installer preserves an existing service entry point; its default for a
+new installation uses the tuned value.

@@ -259,6 +259,14 @@ has_carrier() {
   [ -n "$1" ] && [ "$(read_line "$NET_CLASS/$1/carrier" || true)" = "1" ]
 }
 
+reconcile_wifi_disabled() {
+  [ "${DISABLE_WIFI_ON_ACTIVE:-0}" = "1" ] || return 0
+  # This device removes wlan0 when Wi-Fi is off. Its reappearance is enough
+  # to trigger the original disable command without waking Java while off.
+  [ -e "$NET_CLASS/wlan0" ] || return 0
+  svc wifi disable >/dev/null 2>&1 || true
+}
+
 ensure_link_up() {
   link_flags="$(read_line "$NET_CLASS/$1/flags" || true)"
   link_flags="${link_flags#0x}"
@@ -679,7 +687,7 @@ apply_ppp_queue() {
   ppp="$1"
 
   if [ "$PPP_TXQUEUELEN" != default ]; then
-    current_qlen="$(cat "$NET_CLASS/$ppp/tx_queue_len" 2>/dev/null || true)"
+    current_qlen="$(read_line "$NET_CLASS/$ppp/tx_queue_len" 2>/dev/null || true)"
     if [ "$current_qlen" != "$PPP_TXQUEUELEN" ]; then
       if "$IP" link set dev "$ppp" txqueuelen "$PPP_TXQUEUELEN"; then
         log "set $ppp txqueuelen=$PPP_TXQUEUELEN"
@@ -1877,9 +1885,7 @@ daemon() {
           apply_routes "$wan" "$lan" "$ppp"
           reconcile_lan_data_plane "$lan"
           publish_interfaces "$wan" "$lan" "$ppp"
-          if [ "${DISABLE_WIFI_ON_ACTIVE:-0}" = "1" ]; then
-            svc wifi disable >/dev/null 2>&1 || true
-          fi
+          reconcile_wifi_disabled
         fi
       fi
       if ! record_pppoe_backend_success "$ppp"; then

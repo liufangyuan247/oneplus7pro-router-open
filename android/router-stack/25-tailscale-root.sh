@@ -23,6 +23,9 @@ process_is() {
   pid="$1"
   expected="$2"
   [ -n "$pid" ] && [ -r "/proc/$pid/exe" ] || return 1
+  # Compare executable inodes in the shell. Retain the readlink fallback for
+  # the deleted old executable during an atomic Tailscale binary upgrade.
+  [ "/proc/$pid/exe" -ef "$expected" ] && return 0
   actual="$(readlink "/proc/$pid/exe" 2>/dev/null)"
   [ "$actual" = "$expected" ] || [ "$actual" = "$expected (deleted)" ]
 }
@@ -37,13 +40,14 @@ supervisor_alive() {
 
 daemon_alive() {
   [ -s "$PIDFILE" ] || return 1
-  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  pid=''
+  { IFS= read -r pid < "$PIDFILE"; } 2>/dev/null || [ -n "$pid" ] || return 1
   process_is "$pid" "$BIN/tailscaled"
 }
 
 rotate_log() {
   size=0
-  [ -f "$LOG" ] && size="$(wc -c < "$LOG" 2>/dev/null)"
+  [ -f "$LOG" ] && size="$(stat -c %s "$LOG" 2>/dev/null)"
   if [ "${size:-0}" -gt 2097152 ]; then
     rm -f "$LOG.2"
     [ ! -f "$LOG.1" ] || mv -f "$LOG.1" "$LOG.2"

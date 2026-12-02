@@ -32,6 +32,23 @@ LAN_MAC=AA:BB:CC:DD:EE:01
 has_carrier eth0
 ! has_carrier eth1
 ! has_carrier missing
+
+wifi_calls=0
+svc() {
+  [ "$*" = 'wifi disable' ] || return 1
+  wifi_calls=$((wifi_calls + 1))
+}
+DISABLE_WIFI_ON_ACTIVE=1
+reconcile_wifi_disabled
+[ "$wifi_calls" -eq 0 ]
+mkdir "$NET_CLASS/wlan0"
+reconcile_wifi_disabled
+[ "$wifi_calls" -eq 1 ]
+DISABLE_WIFI_ON_ACTIVE=0
+reconcile_wifi_disabled
+[ "$wifi_calls" -eq 1 ]
+unset -f svc
+
 LAN_MAC=''
 [ "$(resolve_lan_iface eth0)" = eth2 ]
 printf '1\n' > "$NET_CLASS/eth1/carrier"
