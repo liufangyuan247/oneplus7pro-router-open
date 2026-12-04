@@ -70,18 +70,26 @@ Re-running `install-cpa.sh` preserves an existing `config.yaml`, account files
 and keys. It only replaces the executable and regenerates credentials when
 they are absent or match the rejected weak bootstrap value.
 
-The current verified Android build is `v8.1.11-op7.3`, based on upstream
-`v8.1.11` (`52532d8f3d082d21360a192c6d76c8783847de97`). Its public build
-manifest is `build-info.v8.1.11-op7.3.json`; local changes are the Android `anet`
+The current verified Android build is `v8.1.15-op7.3`, based on upstream
+`v8.1.15` (`720de54a1f26acd9dc50b08ae7132ba5ba2fbc80`). Its public build
+manifest is `build-info.v8.1.15-op7.3.json`; local changes are the Android `anet`
 replacement, model-prefix routing and refresh-journal sandbox patches documented
 above. The deployed official
-Management Center page is `v1.29.3`, SHA256
-`6021c019954d8c6ae8071740f81e9a7591e0cd946ed38f8cc546885e743d4516`.
+Management Center page is `v1.29.5`, SHA256
+`d072c8de222dae4e3d4d0469d91e432e51574ee292e6e128df23f196d39da94a`.
 The model-prefix update was tested on an isolated listener before deployment,
 including exact/wildcard/fallback precedence and complete native Gemini streams.
 Wildcard maintenance replaces nine equivalent exact aliases with nine patterns;
 existing bare names remain routable. Other configuration and provider aliases
 are preserved. No additional resident proxy or polling loop is installed.
+
+The 2026-12-04 upgrade passed the existing Codex authentication, request-handler,
+credential-routing, Antigravity transport/OAuth and model-registry tests. An
+isolated Android listener verified startup, aliases and routing configuration.
+Production Codex requests passed through Chat Completions and Responses with
+complete streams. Configuration and key hashes matched the pre-upgrade values;
+the deployed management HTML and binary matched their recorded checksums.
+Usage Keeper remained ready. Antigravity production validation could not complete.
 
 The 2026-12-02 upgrade was cross-compiled on Windows and verified on an isolated
 Android listener before deployment. Native Gemini, the unknown-name prefix
