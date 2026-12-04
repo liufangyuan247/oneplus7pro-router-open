@@ -369,6 +369,9 @@ function emit_sniffer() {
     print "      override-destination: true"
     print "    TLS:"
     print "      ports: [443, 8443]"
+    # A TLS SNI can be a REALITY camouflage name. Use it for rule matching
+    # while connecting to the IP the client actually requested.
+    print "      override-destination: false"
     print "    QUIC:"
     print "      ports: [443, 8443]"
 }
