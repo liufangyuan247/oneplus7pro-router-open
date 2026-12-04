@@ -31,25 +31,30 @@ type NodePoolManifest struct {
 }
 
 const (
-	poolHouseholdGroup     = "01 家庭"
-	poolChatGPTGroup       = "02 ChatGPT"
-	poolAntigravityGroup   = "03 Antigravity"
-	poolHouseholdAutoGroup = "04 家庭自动"
-	poolJapanAutoGroup     = "05 日本自动"
+	poolHouseholdGroup     = "主01 家庭"
+	poolChatGPTGroup       = "主02 ChatGPT"
+	poolAntigravityGroup   = "主03 Antigravity"
+	poolHouseholdAutoGroup = "A 自动测速"
+	poolJapanAutoGroup     = "B 日本已验证备用"
 )
 
 func poolPolicyGroupName(name string) string {
 	switch name {
-	case "家庭RULE":
+	case "家庭RULE", "01 家庭":
 		return poolHouseholdGroup
-	case "ChatGPT":
+	case "AI", "ChatGPT", "02 ChatGPT":
 		return poolChatGPTGroup
-	case "Antigravity":
+	case "Antigravity", "03 Antigravity":
 		return poolAntigravityGroup
-	case "家庭RULE自动":
+	case "家庭RULE自动", "04 家庭自动":
 		return poolHouseholdAutoGroup
-	case "AI-日本自动":
+	case "AI-日本自动", "05 日本自动":
 		return poolJapanAutoGroup
+	}
+	for i, region := range []string{"日本", "韩国", "香港", "台湾", "新加坡", "美国", "英国", "德国", "其他"} {
+		if name == fmt.Sprintf("%02d %s", 11+i, region) || name == "地区 · "+region {
+			return poolRegionGroupName(region)
+		}
 	}
 	return name
 }
@@ -57,10 +62,10 @@ func poolPolicyGroupName(name string) string {
 func poolRegionGroupName(region string) string {
 	for i, name := range []string{"日本", "韩国", "香港", "台湾", "新加坡", "美国", "英国", "德国", "其他"} {
 		if region == name {
-			return fmt.Sprintf("%02d %s", 11+i, region)
+			return fmt.Sprintf("%c %s备用", 'C'+i, region)
 		}
 	}
-	return "19 其他"
+	return "K 其他备用"
 }
 
 func subscriptionInPool(store SubscriptionStore, item SubscriptionRecord) bool {
@@ -225,7 +230,13 @@ func (s *Server) buildNodePool(store SubscriptionStore) (NodePoolManifest, error
 		ag["filter"] = exactPoolFilter(regions["日本"])
 	}
 	groups = append(groups, ag, map[string]any{"name": "家庭测速", "type": "select", "use": providerNames, "hidden": true})
-	sort.Slice(groups, func(i, j int) bool { return groups[i]["name"].(string) < groups[j]["name"].(string) })
+	sort.Slice(groups, func(i, j int) bool {
+		a, b := groups[i]["name"].(string), groups[j]["name"].(string)
+		if strings.HasPrefix(a, "主") != strings.HasPrefix(b, "主") {
+			return strings.HasPrefix(a, "主")
+		}
+		return a < b
+	})
 	providerData, err := yaml.Marshal(providers)
 	if err != nil {
 		return manifest, err
@@ -355,13 +366,10 @@ func (s *Server) captureNodePoolSelections(oldRaw []byte, next NodePoolManifest)
 		if _, exists := data.Proxies[renamedGroup]; renamedGroup != group && exists {
 			continue
 		}
-		if group == "AI" {
-			_, legacyExists := data.Proxies["ChatGPT"]
-			_, numberedExists := data.Proxies[poolChatGPTGroup]
-			if legacyExists || numberedExists {
-				continue
-			}
-			renamedGroup = poolChatGPTGroup
+		// Compatibility aliases point at a policy selector, not its actual
+		// selection. Do not let them overwrite a legacy selector during migration.
+		if group != renamedGroup && poolPolicyGroupName(proxy.Now) == renamedGroup {
+			continue
 		}
 		name := proxy.Now
 		if renamed := renames[name]; renamed != "" {

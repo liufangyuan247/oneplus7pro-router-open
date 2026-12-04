@@ -117,9 +117,9 @@ func TestPoolRelayExportsPortableNodesAndLocalPolicy(t *testing.T) {
 	wantRules := []string{
 		"DOMAIN-SUFFIX,sankuai.com,DIRECT",
 		"AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,youtube.com)),REJECT",
-		"DOMAIN-SUFFIX,chatgpt.com,02 ChatGPT",
-		"DOMAIN-SUFFIX,cloudcode-pa.googleapis.com,03 Antigravity",
-		"GEOSITE,CN,DIRECT", "GEOIP,CN,DIRECT", "MATCH,01 家庭",
+		"DOMAIN-SUFFIX,chatgpt.com,主02 ChatGPT",
+		"DOMAIN-SUFFIX,cloudcode-pa.googleapis.com,主03 Antigravity",
+		"GEOSITE,CN,DIRECT", "GEOIP,CN,DIRECT", "MATCH,主01 家庭",
 	}
 	if !reflect.DeepEqual(doc.Rules, wantRules) || doc.DNS["listen"] != nil || doc.DNS["enhanced-mode"] != "fake-ip" {
 		t.Fatal("portable routing or DNS semantics changed")
@@ -128,7 +128,7 @@ func TestPoolRelayExportsPortableNodesAndLocalPolicy(t *testing.T) {
 	if doc.DNS["direct-nameserver-follow-policy"] != true || policies["+.sankuai.com"] != "system" || !reflect.DeepEqual(policies["geosite:cn"], []any{"223.5.5.5"}) {
 		t.Fatal("corporate DNS must use system while retaining the GeoSite policy")
 	}
-	if policies["+.chatgpt.com"].([]any)[0] != "https://1.1.1.1/dns-query#02 ChatGPT" || policies["+.cloudcode-pa.googleapis.com"].([]any)[0] != "https://1.1.1.1/dns-query#03 Antigravity" {
+	if policies["+.chatgpt.com"].([]any)[0] != "https://1.1.1.1/dns-query#主02 ChatGPT" || policies["+.cloudcode-pa.googleapis.com"].([]any)[0] != "https://1.1.1.1/dns-query#主03 Antigravity" {
 		t.Fatal("DNS must use the same numbered groups as routing")
 	}
 	for _, group := range doc.Groups {

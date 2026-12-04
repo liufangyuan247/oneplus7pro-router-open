@@ -667,8 +667,10 @@ func (s *Server) getMihomoProxies() (mihomoProxiesData, error) {
 }
 
 func speedTestHouseholdGroup(data mihomoProxiesData) string {
-	if _, exists := data.Proxies[poolHouseholdGroup]; exists {
-		return poolHouseholdGroup
+	for _, name := range []string{poolHouseholdGroup, "01 家庭"} {
+		if _, exists := data.Proxies[name]; exists {
+			return name
+		}
 	}
 	return speedTestProductionGroup
 }

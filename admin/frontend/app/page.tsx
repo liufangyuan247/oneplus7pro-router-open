@@ -253,17 +253,25 @@ type MihomoProxyGroup = {
   all: string[];
 };
 const mihomoGroupLabels: Record<string, string> = {
-  家庭RULE: "01 家庭",
-  ChatGPT: "02 ChatGPT",
-  Antigravity: "03 Antigravity",
-  家庭RULE自动: "04 家庭自动",
-  "AI-日本自动": "05 日本自动",
-  GLOBAL: "06 全局",
+  家庭RULE: "主01 家庭",
+  ChatGPT: "主02 ChatGPT",
+  Antigravity: "主03 Antigravity",
+  家庭RULE自动: "A 自动测速",
+  "AI-日本自动": "B 日本已验证备用",
+  "01 家庭": "主01 家庭",
+  "02 ChatGPT": "主02 ChatGPT",
+  "03 Antigravity": "主03 Antigravity",
+  "04 家庭自动": "A 自动测速",
+  "05 日本自动": "B 日本已验证备用",
+  GLOBAL: "GLOBAL 全局模式",
 };
 function mihomoGroupLabel(name: string): string {
   return mihomoGroupLabels[name] ?? name;
 }
 function compareMihomoGroups(a: MihomoProxyGroup, b: MihomoProxyGroup): number {
+  const aMain = mihomoGroupLabel(a.name).startsWith("主");
+  const bMain = mihomoGroupLabel(b.name).startsWith("主");
+  if (aMain !== bMain) return aMain ? -1 : 1;
   return mihomoGroupLabel(a.name).localeCompare(mihomoGroupLabel(b.name), "zh-CN", {
     numeric: true,
   });
@@ -4477,7 +4485,8 @@ function MihomoManager({
                 </thead>
                 <tbody>
                   {speedTestJob.results.map((r) => {
-                    const currentProductionNode = resolveConcreteNode(groups.some((group) => group.name === "01 家庭") ? "01 家庭" : "家庭RULE", groups);
+                    const householdGroup = ["主01 家庭", "01 家庭", "家庭RULE"].find((name) => groups.some((group) => group.name === name)) ?? "家庭RULE";
+                    const currentProductionNode = resolveConcreteNode(householdGroup, groups);
                     const isWinner = speedTestJob.recommendedNode === r.node;
                     const isCurrent = r.node === currentProductionNode;
                     const prelimRun = r.runs?.find((run) => run.stage === "preliminary");

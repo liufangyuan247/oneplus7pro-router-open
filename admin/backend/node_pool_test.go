@@ -243,7 +243,7 @@ func TestDashboardGroupsAreNumberedAndAliasesHidden(t *testing.T) {
 			visible = append(visible, group.Name)
 		}
 	}
-	if len(visible) < 5 || strings.Join(visible[:5], ",") != "01 家庭,02 ChatGPT,03 Antigravity,04 家庭自动,05 日本自动" {
+	if len(visible) < 5 || strings.Join(visible[:5], ",") != "主01 家庭,主02 ChatGPT,主03 Antigravity,A 自动测速,B 日本已验证备用" {
 		t.Fatalf("incorrect dashboard order: %v", visible)
 	}
 }
@@ -269,6 +269,30 @@ func TestCaptureNumberedSelectionsIgnoresCompatibilityAliases(t *testing.T) {
 	selected := s.captureNodePoolSelections(nil, NodePoolManifest{})
 	if selected[poolHouseholdGroup] != "selected-node" || selected[poolChatGPTGroup] != "chatgpt-node" {
 		t.Fatalf("aliases overwrote selectors: %v", selected)
+	}
+}
+
+func TestPoolPolicyLabelsMigrateSelectionsWithoutAliasOverwrite(t *testing.T) {
+	s, store := poolFixture(t)
+	next, err := s.buildNodePool(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"proxies": map[string]any{
+			"家庭RULE":         map[string]string{"type": "Selector", "now": "01 家庭"},
+			"01 家庭":          map[string]string{"type": "Selector", "now": "11 日本"},
+			"AI":             map[string]string{"type": "Selector", "now": "02 ChatGPT"},
+			"02 ChatGPT":     map[string]string{"type": "Selector", "now": "04 家庭自动"},
+			"Antigravity":    map[string]string{"type": "Selector", "now": "03 Antigravity"},
+			"03 Antigravity": map[string]string{"type": "Selector", "now": next.Nodes[0].Name},
+		}})
+	}))
+	defer controller.Close()
+	s.mihomoController = controller.URL
+	selected := s.captureNodePoolSelections(nil, next)
+	if len(selected) != 3 || selected[poolHouseholdGroup] != poolRegionGroupName("日本") || selected[poolChatGPTGroup] != poolHouseholdAutoGroup || selected[poolAntigravityGroup] != next.Nodes[0].Name {
+		t.Fatalf("policy rename lost a selection or captured an alias: %#v", selected)
 	}
 }
 

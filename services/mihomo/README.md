@@ -39,17 +39,19 @@ a source from the pool preserves its subscription, cache and update settings.
 The last included source cannot be removed. Subscription rules are discarded;
 the router continues to use its locally managed domain and routing policy.
 
-In pool mode, the actual Mihomo group names are numbered for Dashboard order:
-`01 家庭`, `02 ChatGPT`, `03 Antigravity`, `04 家庭自动`, `05 日本自动`, followed
-by regional groups `11 日本` through `19 其他`. The first two selectors can
+In pool mode, rule entry selectors are named `主01 家庭`, `主02 ChatGPT`, and
+`主03 Antigravity` and appear first. Auxiliary groups use letters: `A 自动测速`,
+`B 日本已验证备用`, and regional fallback groups `C 日本备用` through
+`K 其他备用`. This changes labels without adding groups or enabling automatic
+selection for users who selected individual nodes. The first two selectors can
 independently select all included nodes, regional fallback groups, the household
 automatic group, or `DIRECT`. No selector is permanently pinned to a VPS.
 Hidden compatibility aliases `家庭RULE`, `AI`, and `Antigravity` point to the
 numbered household, ChatGPT and Antigravity selectors, preserving existing
 listener, DNS and domain-policy references. The benchmark group is also hidden
 in Dashboard. Mihomo's built-in `GLOBAL` retains its reserved name.
-`03 Antigravity` selects `05 日本自动` or an individual Japanese pool node.
-`05 日本自动` only falls back between nodes explicitly listed in the private
+`主03 Antigravity` selects `B 日本已验证备用` or an individual Japanese pool node.
+`B 日本已验证备用` only falls back between nodes explicitly listed in the private
 `antigravity-verified-nodes.json`; absent verified nodes, it rejects traffic.
 Verify real Antigravity generation before adding an exit to this list, since
 a Japanese label or public geolocation alone does not establish API support.
