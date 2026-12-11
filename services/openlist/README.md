@@ -2,6 +2,29 @@
 
 `openlist-service-run` 是 Termux/runit 启动入口，`inspect-phone-service.sh` 用于检查进程和日志。
 
+## 文件菜单中的“发送到 aria2”
+
+这个功能由浏览器直接调用 aria2，不使用后台“离线下载”的连接配置。
+在每个浏览器的 OpenList“本地设置”中填写：
+
+- aria2 RPC 地址：`http://192.168.2.1:6880/jsonrpc`
+- aria2 RPC 密钥：设备已有的 `rpc-secret`，与 AriaNg 使用的值相同。
+
+`6800` 只监听路由器本机，不能填写 `http://192.168.2.1:6800/jsonrpc`。
+默认的 `localhost:6800` 指向浏览器所在设备，也不适合下载到路由器。
+后台“离线下载”的 `http://127.0.0.1:6800/jsonrpc` 则继续保留。
+
+安装器为 Caddy 的 `/jsonrpc` 增加了受限的跨域处理：只有同一主机
+`http://主机:5244` 的 OpenList 页面可以通过 `POST` 调用；预检可通过，
+实际 RPC 仍需密钥。其他来源继续受到同源和网页登录保护，AriaNg 管理页
+仍需登录。通过 Tailscale IP 打开时，两处地址应使用相同主机。
+
+已有设备可以用 Termux 用户运行 `configure-aria2-browser-rpc.py`。
+脚本先验证配置、备份，再通过 `SIGUSR1` 热加载 Caddy，不重启下载服务；
+检查失败会恢复原配置。`--check` 只验证接口、跨域限制和认证。
+备份包含私有配置，保存在设备的
+`~/router-data/backups/openlist/aria2-browser-rpc-*`，不要提交到 Git。
+
 ## 与 Samba 共用手机内部存储
 
 在官方 OpenList 管理页添加 `Local` 存储：挂载路径 `/手机共享`，根文件夹 `/storage/emulated/0/RouterShare`。WebDAV 使用 `native_proxy`，关闭目录大小统计、缩略图和索引，避免备份目录带来额外扫描。仅导出这个共享目录；服务账户需要具备 Android 共享存储的读写权限。

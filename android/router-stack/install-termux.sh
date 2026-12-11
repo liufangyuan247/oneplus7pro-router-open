@@ -231,6 +231,33 @@ cat > "$DATA/caddy/Caddyfile" <<EOF
 
 :6880 {
 	route {
+		# BEGIN OpenList browser aria2 RPC
+		# The official OpenList UI sends JSON-RPC from its own origin. Only
+		# that same host's OpenList port may bypass the AriaNg web login;
+		# aria2 still authenticates every protected method with rpc-secret.
+		@openlist_aria2 {
+			path /jsonrpc
+			method POST OPTIONS
+			expression "{http.request.header.Origin} == 'http://' + {http.request.host} + ':5244'"
+		}
+		handle @openlist_aria2 {
+			header {
+				Access-Control-Allow-Origin "{http.request.header.Origin}"
+				Access-Control-Allow-Methods "POST, OPTIONS"
+				Access-Control-Allow-Headers "Content-Type"
+				Vary "Origin"
+				Cache-Control "no-store"
+				defer
+			}
+			@openlist_aria2_preflight method OPTIONS
+			respond @openlist_aria2_preflight 204
+			reverse_proxy 127.0.0.1:6800 {
+				header_down -Access-Control-Allow-Origin
+				header_down -Access-Control-Allow-Credentials
+			}
+		}
+		# END OpenList browser aria2 RPC
+
 		import service_auth
 
 		@root path /
