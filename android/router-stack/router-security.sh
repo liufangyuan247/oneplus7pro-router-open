@@ -11,6 +11,13 @@ if [ -z "$LAN" ]; then
 fi
 LAN=${LAN:-eth1}
 case "$LAN" in *[!a-zA-Z0-9_.-]*|'') echo 'invalid LAN interface' >&2; exit 1 ;; esac
+# Preserve the owner's explicitly enabled KMS service. These exceptions precede
+# the general port rejection so WAN ingress remains rejected, including old flows.
+KMS_RULES=''
+if [ -f /data/adb/vlmcsd/enabled ]; then
+  KMS_RULES="-A OP7_SECURITY -i $LAN -p tcp --dport 1688 -j RETURN
+-A OP7_SECURITY -i tailscale0 -p tcp --dport 1688 -j RETURN"
+fi
 umask 077
 mkdir -p "$BASE"
 
@@ -31,6 +38,7 @@ for family in 4 6; do
 -A OP7_SECURITY -i lo -j RETURN
 # TPROXY delivery retains the public destination; it is not a local backend.
 -A OP7_SECURITY -m mark --mark 0x20000000/0x20000000 -j RETURN
+$KMS_RULES
 # Do not keep established connections to the old unauthenticated backends.
 -A OP7_SECURITY -p tcp -m multiport --dports 1688,5201,5555,5572,6800,18000 -j REJECT --reject-with tcp-reset
 # Mihomo's local transparent TUN delivers new connections as INPUT packets.
