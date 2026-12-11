@@ -1,14 +1,14 @@
 # CPA Usage Keeper Android build
 
-- Upstream tag: `v2.2.0`
-- Upstream commit: `fdbce58d2701905ec6f79f56b305137f2c6c9b17`
+- Upstream tag: `v2.2.1`
+- Upstream commit: `ee142df20b04b90d5acf7749e1eff02f932e1113`
 - Target: Android ARM64 (`android/arm64`, API 24+)
-- Build: Go 1.26.10/CGO, Android NDK r27c (API 24), cross-compiled on Windows;
+- Build: Go 1.26.11/CGO, Android NDK r27c (API 24), cross-compiled on Windows;
   official frontend embedded in the binary
-- Binary: `build/cpa-usage-keeper-v2.2.0-android`
+- Binary: `build/cpa-usage-keeper-v2.2.1-android`
 - Build manifest: `cpa-usage-keeper.build.json` beside the binary; stage it as
-  `~/.stage/cpa-usage-keeper-v2.2.0-android.build.json`
-- SHA-256: `0d0ca753a6610c13e1f909f90b812d9d7bc52bef45a389a0f3dd13885f410d39`
+  `~/.stage/cpa-usage-keeper-v2.2.1-android.build.json`
+- SHA-256: `f092a8e12ec3419c88fda90a7f74fc0edfa47ed1d77fdb887f330cfd71f0d0d3`
 - Phone service: `~/router-stack/services/cpa-usage-keeper`
 - Persistent data: `~/router-data/cpa-usage-keeper`
 - Web address: `http://192.168.2.1:8320`
@@ -120,3 +120,20 @@ binary, database schema, retained events and application configuration remain
 unchanged. Temporary diagnostic profiling was removed after collection.
 The installer preserves an existing service entry point; its default for a
 new installation uses the tuned value.
+
+Deployment on 2026-12-07 updated v2.2.0 to v2.2.1 with the official dashboard
+embedded. Frontend typechecking and production build passed. The initial test
+run passed 2,116 of 2,119 tests; two timing failures passed with a longer timeout
+and reduced worker count. Restoring the exact upstream stylesheet bytes removed
+a Windows CRLF-only assertion failure, and all seven tests in that suite passed.
+Selected database/migration tests and the complete token-processor, helper and
+quota suites passed natively on Android. Compilation ran on Windows.
+
+The existing login session, environment, service entry point and `GOMAXPROCS=1`
+tuning were preserved. Authenticated version, readiness, overview, API-key
+settings, models and pricing checks passed; served JavaScript and CSS matched
+the build byte for byte. SQLite integrity checking and an ID comparison across
+active and archived usage events retained all 1,133,087 pre-upgrade events.
+The verified database backup is at
+`~/router-data/cpa-usage-keeper/install-backups/20261207-113348/app.db`.
+CPA `v8.1.17-op7.3` completed a production Codex stream after both upgrades.

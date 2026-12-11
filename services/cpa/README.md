@@ -70,9 +70,9 @@ Re-running `install-cpa.sh` preserves an existing `config.yaml`, account files
 and keys. It only replaces the executable and regenerates credentials when
 they are absent or match the rejected weak bootstrap value.
 
-The current verified Android build is `v8.1.15-op7.3`, based on upstream
-`v8.1.15` (`720de54a1f26acd9dc50b08ae7132ba5ba2fbc80`). Its public build
-manifest is `build-info.v8.1.15-op7.3.json`; local changes are the Android `anet`
+The current verified Android build is `v8.1.17-op7.3`, based on upstream
+`v8.1.17` (`b2e9927fc1f8be7e4c801f1bec58a8fe6c2a3f00`). Its public build
+manifest is `build-info.v8.1.17-op7.3.json`; local changes are the Android `anet`
 replacement, model-prefix routing and refresh-journal sandbox patches documented
 above. The deployed official
 Management Center page is `v1.29.5`, SHA256
@@ -82,6 +82,15 @@ including exact/wildcard/fallback precedence and complete native Gemini streams.
 Wildcard maintenance replaces nine equivalent exact aliases with nine patterns;
 existing bare names remain routable. Other configuration and provider aliases
 are preserved. No additional resident proxy or polling loop is installed.
+
+The 2026-12-07 upgrade passed the existing Codex authentication, request-handler,
+credential-routing, Antigravity transport and model-registry tests. An isolated
+Android listener verified startup, aliases and routing configuration. Production
+Chat Completions and a complete Codex Responses stream passed; the Responses
+probe passed again after the Usage Keeper upgrade restarted CPA. Configuration,
+keys, account count and aliases were preserved. The binary and management HTML
+matched their recorded checksums. Usage Keeper was upgraded to `v2.2.1-android`
+with its official frontend, existing session and usage history preserved.
 
 The 2026-12-04 upgrade passed the existing Codex authentication, request-handler,
 credential-routing, Antigravity transport/OAuth and model-registry tests. An

@@ -4,11 +4,11 @@ set -eu
 PREFIX=/data/data/com.termux/files/usr
 HOME_DIR=/data/data/com.termux/files/home
 GOROOT="$PREFIX/lib/go"
-BUILD_DIR="$HOME_DIR/.build/cpa-usage-keeper-v2.2.0"
-ARCHIVE="$HOME_DIR/.stage/cpa-usage-keeper-v2.2.0-android-source.tar.gz"
-UPSTREAM_VERSION=v2.2.0
-UPSTREAM_COMMIT=fdbce58d2701905ec6f79f56b305137f2c6c9b17
-CUSTOM_VERSION=v2.2.0-android
+BUILD_DIR="$HOME_DIR/.build/cpa-usage-keeper-v2.2.1"
+ARCHIVE="$HOME_DIR/.stage/cpa-usage-keeper-v2.2.1-android-source.tar.gz"
+UPSTREAM_VERSION=v2.2.1
+UPSTREAM_COMMIT=ee142df20b04b90d5acf7749e1eff02f932e1113
+CUSTOM_VERSION=v2.2.1-android
 UPSTREAM_REPOSITORY=Willxup/cpa-usage-keeper
 
 export PREFIX HOME="$HOME_DIR" GOROOT
@@ -24,7 +24,7 @@ run_android_binary "$GOROOT/bin/go" version
 test -f "$ARCHIVE"
 
 mkdir -p "$BUILD_DIR"
-test "$(realpath "$BUILD_DIR")" = "$HOME_DIR/.build/cpa-usage-keeper-v2.2.0"
+test "$(realpath "$BUILD_DIR")" = "$HOME_DIR/.build/cpa-usage-keeper-v2.2.1"
 find "$BUILD_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 tar -xzf "$ARCHIVE" -C "$BUILD_DIR"
 cd "$BUILD_DIR"

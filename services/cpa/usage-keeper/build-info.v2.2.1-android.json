@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "service": "cpa-usage-keeper",
+  "product": "CPA Usage Keeper",
+  "customVersion": "v2.2.1-android",
+  "upstreamVersion": "v2.2.1",
+  "upstreamCommit": "ee142df20b04b90d5acf7749e1eff02f932e1113",
+  "upstreamRepository": "Willxup/cpa-usage-keeper",
+  "variant": "op7-android",
+  "buildDate": "2026-12-07T03:27:28Z",
+  "platform": "android/arm64",
+  "sha256": "f092a8e12ec3419c88fda90a7f74fc0edfa47ed1d77fdb887f330cfd71f0d0d3",
+  "patches": [],
+  "buildToolchain": "go1.26.11 / Android NDK r27c (API 24), Windows cross-build with CGO"
+}
