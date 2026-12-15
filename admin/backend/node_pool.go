@@ -116,6 +116,34 @@ func exactPoolFilter(names []string) string {
 	return "^(" + strings.Join(quoted, "|") + ")$"
 }
 
+// An absent file keeps automatic regional groups. An explicit list lets the
+// operator retain existing helpers while new-region nodes remain selectable.
+func (s *Server) nodePoolRegionGroups() (map[string]bool, error) {
+	raw, err := os.ReadFile(filepath.Join(s.data, "mihomo", "node-pool-region-groups.json"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.New("无法读取地区辅助分组设置")
+	}
+	var names []string
+	if json.Unmarshal(raw, &names) != nil || names == nil {
+		return nil, errors.New("地区辅助分组设置必须为地区名称列表")
+	}
+	valid := map[string]bool{"其他": true}
+	for _, region := range poolRegions {
+		valid[region.name] = true
+	}
+	allowed := map[string]bool{}
+	for _, name := range names {
+		if !valid[name] {
+			return nil, errors.New("地区辅助分组设置包含未知地区")
+		}
+		allowed[name] = true
+	}
+	return allowed, nil
+}
+
 func (s *Server) buildNodePool(store SubscriptionStore) (NodePoolManifest, error) {
 	manifest := NodePoolManifest{Version: 1, Nodes: []PoolNode{}}
 	providers := map[string]any{}
@@ -190,8 +218,15 @@ func (s *Server) buildNodePool(store SubscriptionStore) (NodePoolManifest, error
 	if len(providerNames) == 0 {
 		return manifest, errors.New("请至少保留一个订阅加入总池")
 	}
+	allowedRegions, err := s.nodePoolRegionGroups()
+	if err != nil {
+		return manifest, err
+	}
 	regionNames := make([]string, 0, len(regions))
 	for region := range regions {
+		if allowedRegions != nil && !allowedRegions[region] {
+			continue
+		}
 		regionNames = append(regionNames, region)
 	}
 	sort.Strings(regionNames)

@@ -56,6 +56,13 @@ in Dashboard. Mihomo's built-in `GLOBAL` retains its reserved name.
 Verify real Antigravity generation before adding an exit to this list, since
 a Japanese label or public geolocation alone does not establish API support.
 
+Optional `~/router-data/mihomo/node-pool-region-groups.json` controls which
+regional fallback helpers are generated. An absent file keeps the automatic
+behavior; `["日本", "韩国"]` retains those helpers, and `[]` omits regional
+helpers. This only controls helper groups: all included nodes remain available
+for manual selection in the household and ChatGPT selectors. Their region
+labels and Antigravity's verified-Japanese-node restriction remain unchanged.
+
 Pool nodes display `[subscription name] original node name`; sources with the
 same name also display their IDs to avoid collisions. Region groups use the
 original node name, ignoring the obsolete `(JP-compatible)` VPS suffix. Node
