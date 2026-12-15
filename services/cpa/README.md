@@ -70,18 +70,29 @@ Re-running `install-cpa.sh` preserves an existing `config.yaml`, account files
 and keys. It only replaces the executable and regenerates credentials when
 they are absent or match the rejected weak bootstrap value.
 
-The current verified Android build is `v8.1.17-op7.3`, based on upstream
-`v8.1.17` (`b2e9927fc1f8be7e4c801f1bec58a8fe6c2a3f00`). Its public build
-manifest is `build-info.v8.1.17-op7.3.json`; local changes are the Android `anet`
+The current verified Android build is `v8.1.23-op7.3`, based on upstream
+`v8.1.23` (`60c4f9a7395c20c140d244740a766158137efbae`). Its public build
+manifest is `build-info.v8.1.23-op7.3.json`; local changes are the Android `anet`
 replacement, model-prefix routing and refresh-journal sandbox patches documented
 above. The deployed official
-Management Center page is `v1.29.5`, SHA256
-`d072c8de222dae4e3d4d0469d91e432e51574ee292e6e128df23f196d39da94a`.
+Management Center page is `v1.29.6`, SHA256
+`d3fdd62f5d33c3fd78fd0d40d14661671789381e67be424bb6280f6b1cc9521f`.
 The model-prefix update was tested on an isolated listener before deployment,
 including exact/wildcard/fallback precedence and complete native Gemini streams.
 Wildcard maintenance replaces nine equivalent exact aliases with nine patterns;
 existing bare names remain routable. Other configuration and provider aliases
 are preserved. No additional resident proxy or polling loop is installed.
+
+The 2026-12-13 upgrade retained all three compatibility changes. Codex
+authentication, handler/routing and Antigravity transport checks passed, as did
+an isolated Android startup with the existing configuration and aliases.
+Production Codex Responses streaming completed successfully. Configuration,
+keys, account count and management HTML were verified after deployment.
+
+Upstream `v8.1.23` has one catalog-test mismatch: its embedded GPT-5.5 model
+advertises audio input, but the corresponding test expects only text/image.
+The failure was reproduced in an unmodified checkout. All remaining registry
+tests passed; the upstream model-capability data and test source were retained.
 
 The 2026-12-07 upgrade passed the existing Codex authentication, request-handler,
 credential-routing, Antigravity transport and model-registry tests. An isolated

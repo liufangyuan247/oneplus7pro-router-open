@@ -1,14 +1,14 @@
 # CPA Usage Keeper Android build
 
-- Upstream tag: `v2.2.1`
-- Upstream commit: `ee142df20b04b90d5acf7749e1eff02f932e1113`
+- Upstream tag: `v2.2.2`
+- Upstream commit: `b835dc560e3229ae7718e45231f6a900cbb30e15`
 - Target: Android ARM64 (`android/arm64`, API 24+)
 - Build: Go 1.26.11/CGO, Android NDK r27c (API 24), cross-compiled on Windows;
   official frontend embedded in the binary
-- Binary: `build/cpa-usage-keeper-v2.2.1-android`
+- Binary: `build/cpa-usage-keeper-v2.2.2-android`
 - Build manifest: `cpa-usage-keeper.build.json` beside the binary; stage it as
-  `~/.stage/cpa-usage-keeper-v2.2.1-android.build.json`
-- SHA-256: `f092a8e12ec3419c88fda90a7f74fc0edfa47ed1d77fdb887f330cfd71f0d0d3`
+  `~/.stage/cpa-usage-keeper-v2.2.2-android.build.json`
+- SHA-256: `f0d37e467de882040b9bdc6f863f20964fbe0b1a2af7be5fb1029c39d6ce15a8`
 - Phone service: `~/router-stack/services/cpa-usage-keeper`
 - Persistent data: `~/router-data/cpa-usage-keeper`
 - Web address: `http://192.168.2.1:8320`
@@ -137,3 +137,19 @@ active and archived usage events retained all 1,133,087 pre-upgrade events.
 The verified database backup is at
 `~/router-data/cpa-usage-keeper/install-backups/20261207-113348/app.db`.
 CPA `v8.1.17-op7.3` completed a production Codex stream after both upgrades.
+
+Deployment on 2026-12-13 updated v2.2.1 to v2.2.2, including the official
+dashboard and its subscription tracking, quota value analysis and tiered cache
+write pricing features. Frontend typechecking, production build and all 2,394
+tests passed. Android-native checks passed for database opening/insertion,
+cache and subscription storage, the migration suite, token processing, helpers,
+pricing, quotas and the affected API endpoints. Cross-compiled test executables
+ran with their upstream source fixtures in a separate staging directory.
+
+The previous login, environment, service scripts and `GOMAXPROCS=1` tuning were
+preserved. Authenticated status, overview, model and pricing endpoints passed;
+served JavaScript/CSS matched the build byte for byte. SQLite integrity checking
+and an ID comparison across active/archived events retained all 1,158,417
+pre-upgrade records. The verified database backup is at
+`~/router-data/cpa-usage-keeper/install-backups/20261213-212751/app.db`.
+CPA `v8.1.23-op7.3` completed a GPT-6.3 Astra Responses stream after both upgrades.

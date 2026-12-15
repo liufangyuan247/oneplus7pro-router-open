@@ -6,9 +6,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($OutputArchive)) {
-    $OutputArchive = Join-Path $PSScriptRoot 'build/cpa-usage-keeper-v2.2.1-android-source.tar.gz'
+    $OutputArchive = Join-Path $PSScriptRoot 'build/cpa-usage-keeper-v2.2.2-android-source.tar.gz'
 }
-$expectedCommit = 'ee142df20b04b90d5acf7749e1eff02f932e1113'
+$expectedCommit = 'b835dc560e3229ae7718e45231f6a900cbb30e15'
 $source = [System.IO.Path]::GetFullPath($SourceDirectory)
 $archive = [System.IO.Path]::GetFullPath($OutputArchive)
 
