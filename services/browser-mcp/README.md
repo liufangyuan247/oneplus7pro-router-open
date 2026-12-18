@@ -156,3 +156,12 @@ export BROWSER_MCP_ORIGINS=https://example.com
 python install-service.py
 sv status ~/router-stack/services/browser-mcp
 ```
+
+## 一加路由器上的独立发布
+
+已经由发布控制器接管的实例从 `/data/local/router-releases/browser-mcp/current/run` 启动。运行版本以 `router-release status browser-mcp` 和套接字 `initialize` 的结果为准。原安装目录保留配置、套接字和用于构建的依赖。更新时保留原目录，不再执行首次安装脚本。
+
+1. 在 `~/.stage/service-release-import/browser-mcp/` 放入指定提交的 `server.mjs`、`browser.mjs`、`render.mjs`、`web.mjs`、`policy.mjs`、`package.json`、`package-lock.json`。清单 `manifest.json` 记录 `upstreamCommit` 和 `files` 中各文件的 SHA256。核对新旧配置和状态双向兼容后填写 `stateCompatibility` 为 `bidirectional`。依赖变动需要重新准备独立运行环境。
+2. 执行 `su -c '/data/local/router-releases/bin/router-release check browser-mcp'`，通过 status 确认 VERIFIED。控制器在私有目录预检 Node、Chromium、握手和离线渲染。
+3. 执行 `su -c '/data/local/router-releases/bin/router-release import browser-mcp'`，等待 SUCCEEDED。检查实际进程、SSH 新连接、管理后台、DNS、MCP 握手和工具目录。回退使用同一入口的 `rollback browser-mcp`。
+4. 公网策略摘要需要与原授权匹配。调用方只向受信本机渲染器发送快照，每次发布后分别验证公网工具和快照渲染。
