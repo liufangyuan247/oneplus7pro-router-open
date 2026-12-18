@@ -7,6 +7,19 @@ export PATH="$PREFIX/bin:/system/bin"
 export TMPDIR="$PREFIX/tmp"
 APP="$HOME/router-apps/studioos"
 # PRoot supplies glibc compatibility; it is not a security boundary for plugins.
-# Bind only this app's files. No PC Runner credential or project roots live here.
-exec nice -n 5 proot-distro login --isolated --bind "$APP:/srv/studioos" studioos -- \
+# Expose the optional browser socket only, never its profile or state directory.
+set -- --bind "$APP:/srv/studioos"
+socket="$HOME/router-apps/browser-mcp/state/browser.sock"
+if [ -f "$APP/config/mcp.json" ] && [ -d "$HOME/router-stack/services/browser-mcp" ]; then
+    # The two runit services start concurrently after a reboot.
+    retries=8
+    while [ ! -S "$socket" ] && [ "$retries" -gt 0 ]; do
+        sleep 1
+        retries=$((retries - 1))
+    done
+    if [ -S "$socket" ]; then
+        set -- "$@" --bind "$socket:/run/browser-mcp.sock"
+    fi
+fi
+exec nice -n 5 proot-distro login --isolated "$@" studioos -- \
     /srv/studioos/venv/bin/python /srv/studioos/serve.py

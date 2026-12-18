@@ -33,6 +33,14 @@ CPA Usage Keeper is managed as the `cpa-usage-keeper` runit service. Its card
 shows the live PID and uptime, opens the standalone dashboard on TCP 8320, and
 uses the common log, start, stop and restart controls.
 
+The **AI 服务** group includes **Browser MCP · 浏览器**. The `browser-mcp`
+runit service supports start, stop, restart and logs. The card shows the
+process state separately from the MCP handshake. Router Admin reads the
+server version from an initialize response on the private Unix socket at
+`~/router-apps/browser-mcp/state/browser.sock`. The probe does not open a
+web page or launch Chromium. Keep the default socket path for this integration.
+See [Browser MCP](../../services/browser-mcp/README.md) for service setup.
+
 StudioOS is managed as the `studioos` runit service. The **业务应用** group lists
 it as **StudioOS · 项目与财税**, with one **打开** button for the home page on
 TCP 8000. Project and finance management share the same status, logs and service

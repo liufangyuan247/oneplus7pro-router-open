@@ -1,0 +1,8 @@
+/stage/
+/runtime/
+/state/
+/node_modules/
+/.runit/
+*.sock
+*.sock.lock
+*.log

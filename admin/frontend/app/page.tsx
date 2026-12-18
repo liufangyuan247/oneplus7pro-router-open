@@ -147,6 +147,7 @@ type Snapshot = {
     UptimeSec: number;
     Port: number;
     webUrl: string;
+    mcpReady?: boolean;
     currentVersion?: string;
     baseVersion?: string;
     customBuild?: boolean;
@@ -5432,7 +5433,7 @@ const serviceCategories = [
   { id: "files", label: "文件共享", names: ["openlist", "rclone", "pairdrop", "samba"] },
   { id: "business", label: "业务应用", names: ["studioos"] },
   { id: "network", label: "网络与安全", names: ["mihomo", "adguardhome", "tailscale"] },
-  { id: "ai", label: "AI 服务", names: ["cpa", "cpa-usage-keeper", "searxng"] },
+  { id: "ai", label: "AI 服务", names: ["browser-mcp", "cpa", "cpa-usage-keeper", "searxng"] },
   { id: "system", label: "系统", names: [] },
   { id: "all", label: "全部", names: [] },
 ] as const;
@@ -5680,9 +5681,14 @@ function Services({
                       )}
                     </div>
                     <small>
-                      {service.Port ? `TCP ${service.Port}` : "后台服务"} ·{" "}
+                      {service.Name === "browser-mcp" ? "本机套接字" : service.Port ? `TCP ${service.Port}` : "后台服务"} ·{" "}
                       {service.PID ? `PID ${service.PID}` : "无进程"}
                     </small>
+                    {service.mcpReady !== undefined && (
+                      <small className={service.mcpReady ? "state-good" : "state-muted"}>
+                        {service.mcpReady ? "MCP 接口就绪" : "MCP 接口未响应"}
+                      </small>
+                    )}
                     {!service.canUpgrade && service.upgradable && service.upgradeHint && (
                       <small className="service-rebuild-note" title={service.upgradeHint}>
                         {service.upgradeHint}

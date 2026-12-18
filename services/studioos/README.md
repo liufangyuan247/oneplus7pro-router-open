@@ -137,6 +137,12 @@ See [AUTO_UPDATE.md](AUTO_UPDATE.md) for the native updater and GitHub Release c
 
 本项目负责保留 Termux/Debian 运行环境、启动与备份脚本、原生更新器和同步器的部署资料。基础设施脚本或运行依赖变化时再同步维护；原生辅助脚本不随核心源码包自动替换。密钥与 GitHub 令牌只保留在手机私有 config 目录，凭据到期时更新；含凭据和业务数据的备份只放私有存储。
 
+## 可选的 MCP 接入
+
+从核心 v0.4.24 起，项目助手和财税助手可以共享只读 MCP 客户端。在手机 `~/router-apps/studioos/config/runtime.env` 中设置 `STUDIO_MCP_CONFIG=/srv/studioos/config/mcp.json`。登记文件权限为 0600，按核心仓库 docs/EXTERNAL_TOOLS.md 分别授权助手修订、项目和工具摘要。更换助手修订或浏览器配置后需要重新核对授权。
+
+手机安装 [Browser MCP](../browser-mcp/README.md) 并启用上述登记文件后，启动脚本将其默认私有套接字单独挂载为 `/run/browser-mcp.sock`。与浏览器同时自启动时至多等待 8 秒。如果启动时浏览器一直不可用，Studio OS 仍能启动。在这种情况下，需于浏览器就绪后在空闲时重启 Studio OS 以建立挂载。已建立挂载后，修改 mcp.json 的工具授权无需重启。不要把实际登记文件、站点凭据或登录态加入源码。
+
 ## v0.4.0 runtime dependency
 
 The guest environment requires `quickjs-ng==0.18.0.1` (Linux/aarch64 wheel).

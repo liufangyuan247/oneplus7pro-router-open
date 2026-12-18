@@ -60,6 +60,7 @@ var allowedServices = map[string]ServiceMeta{
 	"cpa":              {Label: "CPA · AI API", Port: 8317},
 	"cpa-usage-keeper": {Label: "CPA Usage Keeper", Port: 8320},
 	"searxng":          {Label: "SearXNG · 搜索", Port: 8888},
+	"browser-mcp":      {Label: "Browser MCP · 浏览器", Port: 0},
 	"studioos":         {Label: "StudioOS · 项目与财税", Port: 8000},
 	"mihomo":           {Label: "Mihomo · 代理核心", Port: 17890},
 	"tailscale":        {Label: "Tailscale · 远程组网", Port: 0},
@@ -334,6 +335,7 @@ type ServiceInfo struct {
 	Name, Label, State   string
 	PID, UptimeSec, Port int
 	WebURL               string `json:"webUrl"`
+	MCPReady             *bool  `json:"mcpReady,omitempty"`
 	CurrentVersion       string `json:"currentVersion,omitempty"`
 	BaseVersion          string `json:"baseVersion,omitempty"`
 	CustomBuild          bool   `json:"customBuild,omitempty"`
@@ -2366,6 +2368,38 @@ func (s *Server) getClientTrafficSnapshot() (map[string]netCounter, map[string]n
 	return stats, rates
 }
 
+// The browser is launched on demand. Probe the MCP process without opening a page.
+func (s *Server) browserMCPVersion() string {
+	socket := filepath.Join(s.home, "router-apps", "browser-mcp", "state", "browser.sock")
+	client := http.Client{
+		Timeout: 400 * time.Millisecond,
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"router-admin","version":"1"}}}`
+	res, err := client.Post("http://localhost/mcp", "application/json", strings.NewReader(body))
+	if err != nil {
+		return ""
+	}
+	defer res.Body.Close()
+	var reply struct {
+		ID     int
+		Result struct {
+			ServerInfo struct{ Name, Version string }
+		}
+	}
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&reply) != nil ||
+		reply.ID != 1 || reply.Result.ServerInfo.Name != "browser-mcp" {
+		return ""
+	}
+	return reply.Result.ServerInfo.Version
+}
+
 func (s *Server) readServices() []ServiceInfo {
 	names := make([]string, 0, len(allowedServices))
 	for n := range allowedServices {
@@ -2389,7 +2423,8 @@ func (s *Server) readServices() []ServiceInfo {
 		if _, err := os.Stat(dir); err == nil {
 			text := ""
 			if index < len(lines) {
-				text = lines[index]
+				// The logger can still be running after the service stops.
+				text, _, _ = strings.Cut(lines[index], ";")
 			}
 			state = "停止"
 			if strings.HasPrefix(text, "run:") {
@@ -2412,6 +2447,14 @@ func (s *Server) readServices() []ServiceInfo {
 	}
 	out = append(out, s.readTailscaleService())
 	s.enrichServiceUpdates(out)
+	for i := range out {
+		if out[i].Name == "browser-mcp" && out[i].State == "运行中" {
+			out[i].CurrentVersion = s.browserMCPVersion()
+			ready := out[i].CurrentVersion != ""
+			out[i].MCPReady = &ready
+			break
+		}
+	}
 	return out
 }
 
@@ -2684,6 +2727,9 @@ func (s *Server) serviceAction(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 500, map[string]string{"error": strings.TrimSpace(string(out))})
 		return
 	}
+	s.snapshotMu.Lock()
+	s.snapshotAt = time.Time{}
+	s.snapshotMu.Unlock()
 	jsonOut(w, 200, map[string]bool{"ok": true})
 }
 
