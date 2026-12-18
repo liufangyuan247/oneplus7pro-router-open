@@ -29,7 +29,7 @@ async function dispatch(raw,controller,stdio=false) {
   const rpc=result=>({jsonrpc:'2.0',id,result});
   if(method==='initialize')return rpc({
     protocolVersion:versions.includes(params?.protocolVersion)?params.protocolVersion:versions[0],
-    capabilities:{tools:{}},serverInfo:{name:'browser-mcp',version:'1.0.0'}
+    capabilities:{tools:{}},serverInfo:{name:'browser-mcp',version:'1.1.0'}
   });
   if(method==='ping')return rpc({});
   if(method==='tools/list')return rpc({tools:tools()});
