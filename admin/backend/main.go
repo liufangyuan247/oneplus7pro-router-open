@@ -341,6 +341,7 @@ type ServiceInfo struct {
 	CustomBuild          bool   `json:"customBuild,omitempty"`
 	LatestVersion        string `json:"latestVersion,omitempty"`
 	Upgradable           bool   `json:"upgradable,omitempty"`
+	Upgrading            bool   `json:"upgrading,omitempty"`
 	HasBackup            bool   `json:"hasBackup,omitempty"`
 	CanUpgrade           bool   `json:"canUpgrade,omitempty"`
 	UpgradeHint          string `json:"upgradeHint,omitempty"`
@@ -2693,6 +2694,13 @@ func (s *Server) serviceAction(w http.ResponseWriter, r *http.Request) {
 	if b.Action != "start" && b.Action != "stop" && b.Action != "restart" {
 		jsonOut(w, 400, map[string]string{"error": "无效操作"})
 		return
+	}
+	if isolatedService(b.Name) {
+		task := s.releaseTask(b.Name)
+		if _, pending := s.releasePending(b.Name); pending || task.Running || task.Phase == "RECOVERING" || task.Invalid {
+			jsonOut(w, http.StatusConflict, map[string]string{"error": "发布或恢复正在处理此服务，暂不能另行启停"})
+			return
+		}
 	}
 	if b.Name == "tailscale" {
 		if _, err := s.tailscaleCommand(b.Action); err != nil {

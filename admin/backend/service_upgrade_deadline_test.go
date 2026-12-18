@@ -34,7 +34,7 @@ func TestUpgradeResponseSurvivesNormalServerWriteDeadline(t *testing.T) {
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
-	if err != nil || response.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "error") {
+	if err != nil || response.StatusCode != http.StatusConflict || !strings.Contains(string(body), "error") {
 		t.Fatalf("unexpected upgrade response: status=%d body=%s err=%v", response.StatusCode, body, err)
 	}
 }

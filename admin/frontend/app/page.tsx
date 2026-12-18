@@ -153,6 +153,7 @@ type Snapshot = {
     customBuild?: boolean;
     latestVersion?: string;
     upgradable?: boolean;
+    upgrading?: boolean;
     hasBackup?: boolean;
     canUpgrade?: boolean;
     upgradeHint?: string;
@@ -5723,6 +5724,7 @@ function Services({
                     <button
                       type="button"
                       className="service-upgrade-btn"
+                      disabled={service.upgrading}
                       title={`升级至 ${service.latestVersion}（带沙箱预检与自动回滚保护）`}
                       onClick={() => {
                         setUpgradeError("");
@@ -5730,7 +5732,7 @@ function Services({
                         setUpgradingService(service);
                       }}
                     >
-                      ✨ 升级到 {service.latestVersion ? (service.latestVersion.startsWith("v") ? service.latestVersion : `v${service.latestVersion}`) : "新版"}
+                      {service.upgrading ? "发布任务进行中" : `升级到 ${service.latestVersion ? (service.latestVersion.startsWith("v") ? service.latestVersion : `v${service.latestVersion}`) : "新版"}`}
                     </button>
                   )}
                   {[
@@ -5812,24 +5814,24 @@ function Services({
               <div className="rollback-safety-card">
                 <div className="safety-title">
                   <span className="safety-icon">🛡️</span>
-                  <strong>多重容灾防线与全自动无损回滚机制</strong>
+                  <strong>独立版本发布与回退</strong>
                 </div>
                 <ul className="safety-steps">
                   <li>
                     <strong>1. 隔离沙箱预检：</strong>
-                    新版本下载后，后台先在沙箱隔离区执行完整语法与运行环境校验（如 <code>mihomo -t</code>、<code>openlist version</code>），若预检异常立即终止，绝不影响现网正常服务。
+                    新版本和配套运行环境先独立准备并检查；准备失败时，现有服务继续运行。
                   </li>
                   <li>
-                    <strong>2. 二进制全量快照备份：</strong>
-                    在替换前自动将当前稳定版本复制至持久化备份区（<code>$DATA/backups/services/{upgradingService.Name}/</code>），记录版本哈希与元数据。
+                    <strong>2. 保留完整旧版本：</strong>
+                    切换前保留原程序和配套依赖；涉及数据格式变化时，须先完成兼容性验证。
                   </li>
                   <li>
-                    <strong>3. 连续 12 秒多频健康探测与自动秒级回滚：</strong>
-                    服务启动后执行深度健康检查与端口连通性探测。若启动失败或健康检查超时，<strong>系统将立即自动无损回滚至原版本并拉起服务</strong>，避免服务瘫痪。
+                    <strong>3. 验证实际运行状态：</strong>
+                    切换后检查实际运行的版本和就绪接口；检查失败时恢复原版本，并确认其重新就绪。
                   </li>
                   <li>
-                    <strong>4. 故障自动回滚自愈：</strong>
-                    升级成功后服务平稳接管，无需任何人工干预；若拉起异常或探针未通过，系统将全自动秒级回滚原版本自愈。
+                    <strong>4. 后台任务与中断恢复：</strong>
+                    任务不随网页关闭而停止。断电或进程中断后，启动守护根据发布记录处理未完成的切换，结果显示在服务卡片。
                   </li>
                 </ul>
               </div>

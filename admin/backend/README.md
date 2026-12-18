@@ -169,10 +169,40 @@ offers a **复制手机剪切板** button because browsers forbid silent clipboa
 access in an insecure context. Clipboard payloads sent by the browser are
 limited to 240 KiB so they remain below the screen WebSocket read limit.
 
-Every dashboard deployment stores the previous binary, static site and scrcpy
-server under `router-data/backups/router-admin/<timestamp>`. The installer
-checks both the health API and the static home page after restarting; if either
-check fails, it restores the previous release before returning an error.
+The dashboard static-site installers retain the previous site and scrcpy
+assets under `router-data/backups/router-admin/<timestamp>` and check both the
+health API and the home page. Once Router Admin's executable is adopted into
+isolated releases, publish it through the protected import workflow rather
+than overwriting `$PREFIX/bin/router-admin`. Its candidate must pass the same
+exact executable/runtime state-compatibility approval as other stateful apps.
+
+Ordinary service upgrades now use the protected
+[isolated release controller](../../services/release-manager/README.md).
+The API submits durable asynchronous jobs; it does not install APT packages or
+replace shared Termux libraries. Unadopted services fail closed. Existing
+Tailscale and StudioOS release workflows remain separate; KMS is excluded and
+core supervision/SSH components stay outside ordinary app updates. The fixed
+application scope includes the original six services plus aria2, Caddy,
+AdGuard Home, Router Admin, Samba, PairDrop, SearXNG and Browser MCP. Being in
+that scope does not prove a launcher migration has finished or enable generic
+upgrades for an app without an explicitly supported update source.
+
+Service snapshots read the sealed manifest and actual recovery result.
+`RECOVERING` stays in progress until the actual process, mapped runtime and
+service endpoint pass; only `RECOVERED` with `ok:true` represents verified
+readiness. A first-migration rollback can leave the original service healthy
+while `migration-state.json` records `isolated:false`; the card then requires
+migration again and refuses ordinary upgrade/rollback. Version-name-only
+`compatiblePairs` cannot authorize a switch: root `approve-state` installs a
+successful isolated round-trip report bound to both main-program SHA256 and
+the complete `runtimeFiles` inventory.
+
+The existing keeper also triggers conservative daily release cleanup without
+another daemon. Manual cleanup defaults to dry-run; deletion requires explicit
+apply and preserves current, previous, baseline, pending and live-namespace
+references. CPA has a local Android-only rescue entrypoint documented with the
+controller, independent of the Agent session. Deployment status and private
+acceptance reports must be checked separately from these supported capabilities.
 
 ## Reversible Android router profile
 

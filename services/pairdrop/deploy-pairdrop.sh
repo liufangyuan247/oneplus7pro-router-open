@@ -1,5 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/sh
 set -eu
+if [ -f /data/local/router-releases/pairdrop/current/manifest.json ]; then
+  echo 'Transfer station is managed by isolated releases; stage reviewed source and use the protected release workflow.' >&2
+  exit 1
+fi
 umask 077
 
 # Run as the Termux user. Stage the pinned upstream tarball alongside this

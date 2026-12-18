@@ -1,0 +1,2 @@
+# Preserve reviewed upstream bytes, including upstream whitespace.
+shathree.c -text whitespace=-blank-at-eol,-blank-at-eof

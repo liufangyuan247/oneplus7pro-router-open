@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -258,6 +257,9 @@ func versionBase(version string) string {
 }
 
 func (s *Server) readServiceBuildInfo(name string) *serviceBuildInfo {
+	if version := s.releaseVersion(name, "current"); version.BuildInfo != nil && version.BuildInfo.CustomVersion == version.Version {
+		return version.BuildInfo
+	}
 	manifestPath := filepath.Join(s.data, name, "build-info.json")
 	if raw, err := os.ReadFile(manifestPath); err == nil {
 		var info serviceBuildInfo
@@ -281,6 +283,22 @@ func (s *Server) detectVersionInfo(name string) (current, base string, custom bo
 		}
 		return current, base, true, info
 	}
+	if spec, ok := supportedServiceUpdaters[name]; ok && spec.IsAptPackage {
+		if release := s.releaseVersion(name, "current"); release.PackageVersion != "" {
+			current = release.PackageVersion
+		}
+		// Distribution suffixes such as Rclone's "-termux" are package builds,
+		// not operator-custom binaries. Keep APT revision comparisons available.
+		withoutEpoch := current
+		if colon := strings.IndexByte(withoutEpoch, ':'); colon >= 0 {
+			withoutEpoch = withoutEpoch[colon+1:]
+		}
+		base = versionBase(withoutEpoch)
+		if base == "" {
+			base = current
+		}
+		return current, base, false, nil
+	}
 
 	base = versionBase(current)
 	custom = base != "" && !strings.EqualFold(strings.TrimPrefix(current, "v"), strings.TrimPrefix(base, "v"))
@@ -301,6 +319,9 @@ func resolveUpdateTracking(spec serviceUpdaterSpec, supported, custom bool, buil
 }
 
 func (s *Server) detectCurrentVersion(name string) string {
+	if current := s.releaseVersion(name, "current"); current.ID != "" {
+		return current.Version
+	}
 	switch name {
 	case "tailscale":
 		out, err := s.tailscaleCommand("version")
@@ -514,7 +535,9 @@ func (s *Server) refreshServiceUpdates(forceRemote bool) {
 		if tracked && needRemote {
 			var latest string
 			var err error
-			if supported && spec.IsAptPackage {
+			if name == "tailscale" {
+				latest, err = fetchTailscaleStableRelease()
+			} else if supported && spec.IsAptPackage {
 				latest, err = s.fetchAptCandidate(spec.AptPackage)
 			} else if upstreamRepo != "" {
 				latest, err = fetchGitHubLatestRelease(upstreamRepo)
@@ -530,6 +553,7 @@ func (s *Server) refreshServiceUpdates(forceRemote bool) {
 		} else if tracked && existing.LatestVersion != "" {
 			existing.Upgradable = isNewerVersion(base, existing.LatestVersion)
 		}
+		s.applyReleaseInfo(existing)
 	}
 	if needRemote {
 		serviceUpdatesAt = now
@@ -565,11 +589,15 @@ func (s *Server) enrichServiceUpdates(services []ServiceInfo) {
 			info = &studioOS
 		}
 		if info != nil {
+			copyInfo := *info
+			s.applyReleaseInfo(&copyInfo)
+			info = &copyInfo
 			services[i].CurrentVersion = info.CurrentVersion
 			services[i].BaseVersion = info.BaseVersion
 			services[i].CustomBuild = info.CustomBuild
 			services[i].LatestVersion = info.LatestVersion
 			services[i].Upgradable = info.Upgradable
+			services[i].Upgrading = info.Upgrading
 			services[i].HasBackup = info.HasBackup
 			services[i].CanUpgrade = info.CanUpgrade
 			services[i].UpgradeHint = info.UpgradeHint
@@ -756,84 +784,8 @@ func (s *Server) saveServiceBackup(name, version, liveBinaryPath string) (string
 }
 
 func (s *Server) performRollback(name string) (string, error) {
-	spec, ok := supportedServiceUpdaters[name]
-	if !ok {
-		return "", fmt.Errorf("服务 %s 不支持自动回滚", name)
-	}
-
-	backupPointer := filepath.Join(s.data, "backups", "services", name, "last-backup")
-	targetBackupDir := strings.TrimSpace(readText(backupPointer))
-	if targetBackupDir == "" {
-		return "", fmt.Errorf("未找到服务 %s 的备份快照", name)
-	}
-	if spec.UpgradeHelper != "" {
-		if _, err := os.Stat(filepath.Join(targetBackupDir, "apt-packages.json")); err != nil {
-			return "", fmt.Errorf("此旧备份仅包含程序文件，缺少配套依赖；不能自动恢复整个软件包，请使用升级后生成的完整备份")
-		}
-		result, err := s.runServiceUpgradeHelper(spec, "--rollback", targetBackupDir)
-		if err != nil {
-			return "", err
-		}
-		s.refreshServiceUpdates(false)
-		return result.Version, nil
-	}
-
-	metaBytes, err := os.ReadFile(filepath.Join(targetBackupDir, "meta.json"))
-	if err != nil {
-		return "", fmt.Errorf("读取备份元数据失败: %w", err)
-	}
-	var meta serviceBackupMeta
-	if err := json.Unmarshal(metaBytes, &meta); err != nil {
-		return "", fmt.Errorf("解析备份元数据失败: %w", err)
-	}
-
-	liveBinaryPath := filepath.Join(s.prefix, "bin", spec.Binary)
-	if _, err := os.Stat(meta.Binary); err != nil {
-		return "", fmt.Errorf("备份二进制文件不存在: %s", meta.Binary)
-	}
-
-	// 1. Stop service
-	_ = exec.Command(filepath.Join(s.prefix, "bin", "sv"), "down", filepath.Join(s.stack, "services", name)).Run()
-	time.Sleep(1 * time.Second)
-
-	// 2. Restore binary atomically
-	restoredTemp := liveBinaryPath + ".restoring"
-	if err := copyFile(meta.Binary, restoredTemp, 0755); err != nil {
-		return "", fmt.Errorf("还原备份二进制失败: %w", err)
-	}
-	if err := os.Rename(restoredTemp, liveBinaryPath); err != nil {
-		return "", fmt.Errorf("替换恢复二进制失败: %w", err)
-	}
-
-	// 3. Start service
-	_ = exec.Command(filepath.Join(s.prefix, "bin", "sv"), "up", filepath.Join(s.stack, "services", name)).Run()
-
-	// 4. Verify health
-	healthy := false
-	for attempt := 0; attempt < 8; attempt++ {
-		time.Sleep(1 * time.Second)
-		if spec.HealthProbe != nil {
-			if spec.HealthProbe(s) {
-				healthy = true
-				break
-			}
-		} else {
-			statusText := commandText(filepath.Join(s.prefix, "bin", "sv"), "status", filepath.Join(s.stack, "services", name))
-			if strings.HasPrefix(statusText, "run:") {
-				healthy = true
-				break
-			}
-		}
-	}
-
-	if !healthy {
-		return meta.Version, fmt.Errorf("回滚后服务启动异常，请检查服务日志")
-	}
-
-	s.refreshServiceUpdates(false)
-	return meta.Version, nil
+	return "", fmt.Errorf("旧共享目录回退入口已停用；服务 %s 必须通过独立发布恢复", name)
 }
-
 func (s *Server) servicesUpgradeAPI(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "POST") {
 		return
@@ -854,236 +806,15 @@ func (s *Server) servicesUpgradeAPI(w http.ResponseWriter, r *http.Request) {
 		s.startTailscaleUpgrade(w, "start")
 		return
 	}
-	spec, ok := supportedServiceUpdaters[serviceName]
-	if !ok {
-		jsonOut(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("服务 %s 不支持一键升级", serviceName)})
-		return
-	}
-	if spec.DetectionOnly || s.readServiceBuildInfo(serviceName) != nil {
-		hint := spec.DetectionHint
-		if hint == "" {
-			hint = "此服务使用设备定制构建，请在项目中重新构建并部署，不能直接安装上游二进制"
-		}
-		jsonOut(w, http.StatusBadRequest, map[string]string{"error": hint})
-		return
-	}
-
-	serviceUpdatesMu.Lock()
-	if serviceUpgrading[serviceName] {
-		serviceUpdatesMu.Unlock()
-		jsonOut(w, http.StatusConflict, map[string]string{"error": "该服务正在升级中，请稍候"})
-		return
-	}
-	serviceUpgrading[serviceName] = true
-	serviceUpdatesMu.Unlock()
-
-	defer func() {
-		serviceUpdatesMu.Lock()
-		delete(serviceUpgrading, serviceName)
-		serviceUpdatesMu.Unlock()
-	}()
-
-	currentVer := s.detectCurrentVersion(serviceName)
-	liveBinary := filepath.Join(s.prefix, "bin", spec.Binary)
-	stamp := time.Now().Format("20060102-150405")
-	workDir := filepath.Join(s.data, ".updates", fmt.Sprintf("%s-%s", serviceName, stamp))
-	if err := os.MkdirAll(workDir, 0700); err != nil {
-		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "创建临时工作目录失败: " + err.Error()})
-		return
-	}
-	defer os.RemoveAll(workDir)
-
-	var targetVer string
-	candidatePath := filepath.Join(workDir, spec.Binary)
-	if spec.UpgradeHelper != "" {
-		result, err := s.runServiceUpgradeHelper(spec)
-		if err != nil {
-			s.refreshServiceUpdates(false)
-			jsonOut(w, http.StatusInternalServerError, result)
+	if isolatedService(serviceName) {
+		if spec, ok := supportedServiceUpdaters[serviceName]; ok && (spec.DetectionOnly || s.readServiceBuildInfo(serviceName) != nil) {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "定制构建须通过校验后的专用发布流程，不能安装上游普通二进制"})
 			return
 		}
-		s.refreshServiceUpdates(false)
-		jsonOut(w, http.StatusOK, result)
+		s.startIsolatedRelease(w, serviceName, "upgrade")
 		return
 	}
-
-	// Step 1: Download or fetch candidate
-	if spec.IsAptPackage {
-		candidateVer, err := s.fetchAptCandidate(spec.AptPackage)
-		if err != nil {
-			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "获取可升级 APT 版本失败: " + err.Error()})
-			return
-		}
-		targetVer = candidateVer
-
-		// Backup current binary before APT upgrade
-		backupDir, err := s.saveServiceBackup(serviceName, currentVer, liveBinary)
-		if err != nil {
-			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "创建回滚备份失败: " + err.Error()})
-			return
-		}
-
-		// Run apt upgrade
-		aptCmd := exec.Command("apt", "--only-upgrade", "install", "-y", spec.AptPackage)
-		aptCmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "PREFIX="+s.prefix, "PATH="+s.prefix+"/bin:/system/bin")
-		aptOut, aptErr := aptCmd.CombinedOutput()
-		if aptErr != nil {
-			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("APT 升级失败: %v (%s)", aptErr, strings.TrimSpace(string(aptOut)))})
-			return
-		}
-
-		// Restart and health check
-		_ = exec.Command(filepath.Join(s.prefix, "bin", "sv"), "restart", filepath.Join(s.stack, "services", serviceName)).Run()
-
-		healthy := false
-		for attempt := 0; attempt < 10; attempt++ {
-			time.Sleep(1 * time.Second)
-			if spec.HealthProbe != nil && spec.HealthProbe(s) {
-				healthy = true
-				break
-			}
-		}
-
-		if !healthy {
-			log.Printf("[Upgrade] %s health check failed after apt upgrade! Triggering automatic rollback...", serviceName)
-			_, rbErr := s.performRollback(serviceName)
-			msg := fmt.Sprintf("新版本启动健康探测超时，已自动回滚至原版本 %s", currentVer)
-			if rbErr != nil {
-				msg += fmt.Sprintf(" (回滚时遇到异常: %v)", rbErr)
-			}
-			jsonOut(w, http.StatusInternalServerError, map[string]any{"ok": false, "rolledBack": true, "error": msg})
-			return
-		}
-
-		s.refreshServiceUpdates(false)
-		jsonOut(w, http.StatusOK, map[string]any{
-			"ok":        true,
-			"service":   serviceName,
-			"version":   targetVer,
-			"backupDir": backupDir,
-			"message":   fmt.Sprintf("%s 成功升级至 %s", allowedServices[serviceName].Label, targetVer),
-		})
-		return
-	}
-
-	// GitHub Binary Release Workflow (openlist, mihomo)
-	latestTag, err := fetchGitHubLatestRelease(spec.GitHubRepo)
-	if err != nil {
-		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "获取 GitHub 最新版本失败: " + err.Error()})
-		return
-	}
-	targetVer = latestTag
-
-	var downloadURL string
-	switch serviceName {
-	case "openlist":
-		downloadURL = fmt.Sprintf("https://github.com/%s/releases/download/%s/openlist-linux-musl-arm64.tar.gz", spec.GitHubRepo, targetVer)
-		tarPath := filepath.Join(workDir, "openlist.tar.gz")
-		if err := downloadToFile(downloadURL, tarPath); err != nil {
-			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "下载 OpenList 升级包失败: " + err.Error()})
-			return
-		}
-		if err := untarFile(tarPath, spec.ExtractBinary, candidatePath); err != nil {
-			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "解压 OpenList 升级包失败: " + err.Error()})
-			return
-		}
-	case "mihomo":
-		downloadURL = fmt.Sprintf("https://github.com/%s/releases/download/%s/mihomo-android-arm64-v8-%s.gz", spec.GitHubRepo, targetVer, targetVer)
-		gzPath := filepath.Join(workDir, "mihomo.gz")
-		if err := downloadToFile(downloadURL, gzPath); err != nil {
-			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "下载 Mihomo 升级包失败: " + err.Error()})
-			return
-		}
-		if err := ungunzipFile(gzPath, candidatePath); err != nil {
-			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "解压 Mihomo 升级包失败: " + err.Error()})
-			return
-		}
-	default:
-		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "未知升级通道"})
-		return
-	}
-
-	if err := os.Chmod(candidatePath, 0755); err != nil {
-		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "设置新二进制权限失败: " + err.Error()})
-		return
-	}
-
-	// Step 2: Preflight check before touching current service
-	if spec.PreflightTest != nil {
-		if err := spec.PreflightTest(s, candidatePath); err != nil {
-			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "新版本预检拦截: " + err.Error()})
-			return
-		}
-	}
-
-	// Step 3: Atomic Backup of current working binary
-	backupDir, err := s.saveServiceBackup(serviceName, currentVer, liveBinary)
-	if err != nil {
-		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "创建回滚备份失败: " + err.Error()})
-		return
-	}
-
-	// Step 4: Gracefully stop and atomically swap binary
-	_ = exec.Command(filepath.Join(s.prefix, "bin", "sv"), "down", filepath.Join(s.stack, "services", serviceName)).Run()
-	time.Sleep(1 * time.Second)
-
-	stagedNew := liveBinary + ".new"
-	if err := copyFile(candidatePath, stagedNew, 0755); err != nil {
-		_ = exec.Command(filepath.Join(s.prefix, "bin", "sv"), "up", filepath.Join(s.stack, "services", serviceName)).Run()
-		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "部署新二进制失败: " + err.Error()})
-		return
-	}
-	if err := os.Rename(stagedNew, liveBinary); err != nil {
-		_ = exec.Command(filepath.Join(s.prefix, "bin", "sv"), "up", filepath.Join(s.stack, "services", serviceName)).Run()
-		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "原子替换二进制失败: " + err.Error()})
-		return
-	}
-
-	// Step 5: Start service
-	_ = exec.Command(filepath.Join(s.prefix, "bin", "sv"), "up", filepath.Join(s.stack, "services", serviceName)).Run()
-
-	// Step 6: Post-Swap Continuous Health Check
-	healthy := false
-	for attempt := 0; attempt < 12; attempt++ {
-		time.Sleep(1 * time.Second)
-		if spec.HealthProbe != nil {
-			if spec.HealthProbe(s) {
-				healthy = true
-				break
-			}
-		} else {
-			statusText := commandText(filepath.Join(s.prefix, "bin", "sv"), "status", filepath.Join(s.stack, "services", serviceName))
-			if strings.HasPrefix(statusText, "run:") {
-				healthy = true
-				break
-			}
-		}
-	}
-
-	// Step 7: Automatic rollback if health check fails!
-	if !healthy {
-		log.Printf("[Upgrade] %s health check failed! Executing automatic rollback to %s...", serviceName, currentVer)
-		_, rbErr := s.performRollback(serviceName)
-		msg := fmt.Sprintf("新版本启动健康探测超时，系统已自动回滚至原版本 %s", currentVer)
-		if rbErr != nil {
-			msg += fmt.Sprintf(" (自动回滚异常: %v)", rbErr)
-		}
-		jsonOut(w, http.StatusInternalServerError, map[string]any{
-			"ok":         false,
-			"rolledBack": true,
-			"error":      msg,
-		})
-		return
-	}
-
-	s.refreshServiceUpdates(false)
-	jsonOut(w, http.StatusOK, map[string]any{
-		"ok":        true,
-		"service":   serviceName,
-		"version":   targetVer,
-		"backupDir": backupDir,
-		"message":   fmt.Sprintf("%s 成功升级至 %s 并通过健康校验", allowedServices[serviceName].Label, targetVer),
-	})
+	jsonOut(w, http.StatusConflict, map[string]string{"error": "此服务尚未接入隔离发布，已拒绝修改共享底座"})
 }
 
 func (s *Server) servicesRollbackAPI(w http.ResponseWriter, r *http.Request) {
@@ -1103,16 +834,9 @@ func (s *Server) servicesRollbackAPI(w http.ResponseWriter, r *http.Request) {
 		s.startTailscaleUpgrade(w, "rollback")
 		return
 	}
-	restoredVer, err := s.performRollback(serviceName)
-	if err != nil {
-		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "回滚失败: " + err.Error()})
+	if isolatedService(serviceName) {
+		s.startIsolatedRelease(w, serviceName, "rollback")
 		return
 	}
-
-	jsonOut(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"service": serviceName,
-		"version": restoredVer,
-		"message": fmt.Sprintf("%s 已成功回滚至原版本 %s", allowedServices[serviceName].Label, restoredVer),
-	})
+	jsonOut(w, http.StatusConflict, map[string]string{"error": "此服务尚未接入事务式回退"})
 }

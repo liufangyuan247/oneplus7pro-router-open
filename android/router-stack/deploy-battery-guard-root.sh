@@ -1,5 +1,7 @@
 #!/system/bin/sh
 # Transactional installer for the fail-safe battery controller.
+export PATH=/system/bin:/system/xbin:/vendor/bin:/sbin
+unset LD_PRELOAD LD_LIBRARY_PATH
 
 STATE_DIR=/data/adb/router-stack
 SERVICE_DIR=/data/adb/service.d
@@ -20,18 +22,27 @@ fail() {
 
 script_pids() {
   needle=$1
-  for process in /proc/[0-9]*; do
-    [ -r "$process/cmdline" ] || continue
-    command_line=$(tr '\000' ' ' < "$process/cmdline" 2>/dev/null)
-    case "$command_line" in
-      *"$needle"*) echo "${process##*/}" ;;
-    esac
-  done
+  case "$needle" in
+    '/data/adb/service.d/30-battery-guard.sh') pid_file="$STATE_DIR/battery-guard.pid" ;;
+    '/data/adb/service.d/31-battery-guard-watchdog.sh') pid_file="$STATE_DIR/battery-guard-watchdog.pid" ;;
+    *) return 1 ;;
+  esac
+  if [ ! -r "$pid_file" ]; then
+    # Do not infer that a running controller disappeared from an exhaustive
+    # procfs scan. Existing installations must have their own admission PID.
+    [ ! -f "$needle" ] && return 0
+    return 1
+  fi
+  process=$(cat "$pid_file" 2>/dev/null)
+  case "$process" in ''|*[!0-9]*|0|1) return 1 ;; esac
+  kill -0 "$process" 2>/dev/null || return 0
+  pid_matches "$pid_file" "$needle" || return 1
+  echo "$process"
 }
 
 stop_script() {
   needle=$1
-  pids=$(script_pids "$needle")
+  pids=$(script_pids "$needle") || return 1
   for process in $pids; do kill "$process" 2>/dev/null || true; done
   sleep 2
   for process in $pids; do
@@ -43,10 +54,10 @@ pid_matches() {
   pid_file=$1
   needle=$2
   process=$(cat "$pid_file" 2>/dev/null)
-  [ -n "$process" ] || return 1
+  case "$process" in ''|*[!0-9]*|0|1) return 1 ;; esac
   kill -0 "$process" 2>/dev/null || return 1
   [ -r "/proc/$process/cmdline" ] || return 1
-  command_line=$(tr '\000' ' ' < "/proc/$process/cmdline" 2>/dev/null)
+  command_line=$(/system/bin/timeout -k 1 2 /system/bin/tr '\000' ' ' < "/proc/$process/cmdline" 2>/dev/null) || return 1
   case "$command_line" in
     *"$needle"*) return 0 ;;
     *) return 1 ;;
@@ -80,9 +91,12 @@ pre_eth1=$(carrier eth1)
 if [ -d /sys/class/net/ppp0 ]; then pre_ppp=1; else pre_ppp=0; fi
 
 # A deployment interruption must leave the safe state: charging allowed.
+# Validate both exact PID records before touching charging or either process.
+script_pids '/data/adb/service.d/31-battery-guard-watchdog.sh' >/dev/null || { fail 'cannot verify watchdog PID'; exit 1; }
+script_pids '/data/adb/service.d/30-battery-guard.sh' >/dev/null || { fail 'cannot verify controller PID'; exit 1; }
 echo 0 > "$CHARGE_NODE" 2>/dev/null || true
-stop_script '/data/adb/service.d/31-battery-guard-watchdog.sh'
-stop_script '/data/adb/service.d/30-battery-guard.sh'
+stop_script '/data/adb/service.d/31-battery-guard-watchdog.sh' || { fail 'watchdog stop admission failed'; exit 1; }
+stop_script '/data/adb/service.d/30-battery-guard.sh' || { fail 'controller stop admission failed'; exit 1; }
 rm -f "$STATE_DIR/battery-guard.pid" "$STATE_DIR/battery-guard-watchdog.pid"
 
 cp "$STAGED_PRIMARY" "$PRIMARY.new"
@@ -91,8 +105,8 @@ chmod 755 "$PRIMARY.new" "$WATCHDOG.new"
 mv -f "$PRIMARY.new" "$PRIMARY"
 mv -f "$WATCHDOG.new" "$WATCHDOG"
 
-/system/bin/sh "$WATCHDOG"
-/system/bin/sh "$PRIMARY"
+/system/bin/sh "$WATCHDOG" </dev/null >/dev/null 2>&1
+/system/bin/sh "$PRIMARY" </dev/null >/dev/null 2>&1
 
 healthy=0
 attempt=0
@@ -152,7 +166,7 @@ if [ "$healthy" != "1" ] || [ "$state_ok" != "1" ]; then
   chmod 755 "$PRIMARY" 2>/dev/null || true
   [ ! -f "$WATCHDOG" ] || chmod 755 "$WATCHDOG"
   rm -f "$STATE_DIR/battery-guard.pid" "$STATE_DIR/battery-guard-watchdog.pid"
-  /system/bin/sh "$PRIMARY" >/dev/null 2>&1 || true
+  /system/bin/sh "$PRIMARY" </dev/null >/dev/null 2>&1 || true
   fail "health=$healthy state_ok=$state_ok; restored $backup"
   exit 1
 fi

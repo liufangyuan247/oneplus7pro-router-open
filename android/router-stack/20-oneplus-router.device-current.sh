@@ -1,5 +1,7 @@
 #!/system/bin/sh
 # Magisk service.d entry for the OnePlus 7 Pro router stack.
+export PATH=/system/bin:/system/xbin:/vendor/bin:/sbin
+unset LD_PRELOAD LD_LIBRARY_PATH
 
 HOME=/data/data/com.termux/files/home
 PREFIX=/data/data/com.termux/files/usr
@@ -117,7 +119,7 @@ done
         # Admission check only: repair ADB-root ownership immediately before a
         # new runsvdir supervisor is allowed to enter service. Normal running
         # loops perform no permission scan and incur no recurring CPU wakeup.
-        if [ -x "$SERVICE_GUARD" ] && ! "$SERVICE_GUARD" repair; then
+        if [ -x "$SERVICE_GUARD" ] && ! /system/bin/sh "$SERVICE_GUARD" repair; then
           echo "$(date '+%F %T') Termux service permission admission failed"
           sleep 30
           continue
@@ -129,6 +131,28 @@ done
         # runsv creates control FIFOs from the Magisk SELinux domain. Restore
         # the Termux app's MCS categories so routerctl can manage them later.
         restorecon -RF "$SERVICES" >/dev/null 2>&1 || true
+      fi
+
+      # A killed upgrade worker loses its flock. The static Android helper then
+      # restores only that app's verified slot, even if Termux Python is broken.
+      for release_service in rclone qbittorrent openlist mihomo cpa cpa-usage-keeper aria2 caddy adguardhome router-admin samba pairdrop searxng browser-mcp; do
+        if [ -f "/data/local/router-releases/$release_service/pending.json" ] || \
+           /system/bin/grep -Eq '"running":[[:space:]]*true' "/data/local/router-releases/$release_service/task.json" 2>/dev/null; then
+          /system/bin/timeout 65 /data/local/router-releases/bin/router-release-sandbox --recover-live || \
+            echo "$(date '+%F %T') isolated release recovery needs attention"
+          break
+        fi
+      done
+
+      # Reuse the existing monitor. The collector owns the publication lock and
+      # its persisted daily policy; an hourly due-check avoids another daemon.
+      IFS=' ' read -r release_uptime _ < /proc/uptime
+      release_uptime=${release_uptime%%.*}
+      if [ "${release_uptime:-0}" -ge "${RELEASE_CLEANUP_NEXT:-0}" ] && \
+         [ -x /data/local/router-releases/bin/router-release ]; then
+        RELEASE_CLEANUP_NEXT=$((release_uptime + 3600))
+        (/system/bin/timeout -k 2 90 /system/bin/nice -n 15 \
+          /data/local/router-releases/bin/router-release cleanup --scheduled >/dev/null 2>&1) &
       fi
 
       # Protect only the router daemons from Android's low-memory killer.

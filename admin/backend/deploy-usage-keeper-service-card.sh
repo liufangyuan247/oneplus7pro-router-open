@@ -1,6 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/sh
 set -eu
 
+# ISOLATED_RELEASE_LEGACY_ADMIN_BLOCK
+if [ -e /data/local/router-releases/router-admin/current ] || [ -L /data/local/router-releases/router-admin/current ]; then
+  echo 'Router Admin is managed by isolated releases; use the protected import workflow.' >&2
+  exit 1
+fi
+
 PREFIX=/data/data/com.termux/files/usr
 HOME_DIR=/data/data/com.termux/files/home
 ADMIN_DIR="$HOME_DIR/router-admin"

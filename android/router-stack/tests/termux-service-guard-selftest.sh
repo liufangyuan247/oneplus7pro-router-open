@@ -26,6 +26,7 @@ guard() {
     TERMUX_SERVICES="$WORK/services" \
     TERMUX_SERVICE_UID=10207 \
     TERMUX_SERVICE_GID=10207 \
+    TERMUX_RUNTIME_RECOVERY="$WORK/no-live-runtime-recovery" \
     "$GUARD" "$@"
 }
 

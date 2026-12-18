@@ -1,6 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/sh
 set -eu
 
+if [ -f /data/local/router-releases/cpa/current/manifest.json ]; then
+  echo 'CPA is managed by isolated releases; use the protected import workflow.' >&2
+  exit 1
+fi
+
 PREFIX=/data/data/com.termux/files/usr
 HOME=/data/data/com.termux/files/home
 STACK="$HOME/router-stack"

@@ -1,6 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/sh
 set -eu
 
+if [ -f /data/local/router-releases/cpa/current/manifest.json ]; then
+  echo 'CPA uses isolated releases. Submit the verified artifact with router-release import cpa; this legacy installer cannot overwrite the shared base.' >&2
+  exit 1
+fi
+
 PREFIX=/data/data/com.termux/files/usr
 HOME_DIR=/data/data/com.termux/files/home
 SERVICE="$HOME_DIR/router-stack/services/cpa"

@@ -5,6 +5,9 @@ import subprocess
 import time
 from pathlib import Path
 
+if Path('/data/local/router-releases/browser-mcp/current/manifest.json').is_file():
+    raise SystemExit('Browser MCP is managed by isolated releases; use its verified source import workflow')
+
 os.umask(0o077)
 root = Path.home() / 'router-apps/browser-mcp'
 service = Path.home() / 'router-stack/services/browser-mcp'

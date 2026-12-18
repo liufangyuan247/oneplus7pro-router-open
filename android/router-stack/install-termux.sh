@@ -1,6 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/sh
 set -eu
 
+# ISOLATED_RELEASE_FIRST_INSTALL_ONLY
+# Existing managed services must never be replaced by this whole-stack bootstrap.
+for managed_service in rclone qbittorrent openlist mihomo cpa cpa-usage-keeper aria2 caddy adguardhome router-admin samba pairdrop searxng browser-mcp; do
+  if [ -e "/data/local/router-releases/$managed_service/current" ] || [ -L "/data/local/router-releases/$managed_service/current" ]; then
+    echo 'This router has isolated service releases; the original whole-stack installer is disabled.' >&2
+    exit 1
+  fi
+done
+
 PREFIX=/data/data/com.termux/files/usr
 HOME=/data/data/com.termux/files/home
 STACK="$HOME/router-stack"
@@ -438,6 +447,14 @@ sleep 25
 probe() {
   name="\$1"
   shift
+  # The protected root transaction owns restarts while a slot is switching.
+  case "\$name" in
+    rclone|qbittorrent|openlist|mihomo|cpa|cpa-usage-keeper|aria2|caddy|adguardhome|router-admin|samba|pairdrop|searxng|browser-mcp)
+      if [ -f "/data/local/router-releases/\$name/pending.json" ]; then
+        echo 0 > "\$STATE/\$name.fail"
+        return
+      fi ;;
+  esac
   if "\$@" >/dev/null 2>&1; then
     echo 0 > "\$STATE/\$name.fail"
     return

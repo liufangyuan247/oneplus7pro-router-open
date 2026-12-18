@@ -1,6 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/sh
 set -eu
 
+if [ -f /data/local/router-releases/cpa-usage-keeper/current/manifest.json ]; then
+  echo 'Usage Keeper is managed by isolated releases; use the protected import workflow. This installer cannot overwrite the base or pause CPA.' >&2
+  exit 1
+fi
+
 PREFIX=/data/data/com.termux/files/usr
 HOME_DIR=/data/data/com.termux/files/home
 SERVICE_ROOT="$HOME_DIR/router-stack/services"

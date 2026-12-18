@@ -195,7 +195,7 @@ func TestServiceUpdatesAPI(t *testing.T) {
 	}
 }
 
-func TestSaveAndPerformRollback(t *testing.T) {
+func TestLegacyRollbackCannotOverwriteSharedBase(t *testing.T) {
 	tempDir := t.TempDir()
 	prefixBin := filepath.Join(tempDir, "usr", "bin")
 	serviceDir := filepath.Join(tempDir, "home", "router-stack", "services", "openlist")
@@ -255,17 +255,14 @@ func TestSaveAndPerformRollback(t *testing.T) {
 
 	// 4. Test Rollback
 	restoredVer, err := s.performRollback("openlist")
-	if err != nil {
-		t.Fatalf("performRollback failed: %v", err)
-	}
-	if restoredVer != "v4.2.5" {
-		t.Errorf("expected restored version v4.2.5, got %s", restoredVer)
+	if err == nil || restoredVer != "" {
+		t.Fatalf("legacy shared rollback must be refused: %s, %v", restoredVer, err)
 	}
 
 	// Verify restored content
 	restoredContent, _ := os.ReadFile(liveBinary)
-	if !strings.Contains(string(restoredContent), "v4.2.5 original") {
-		t.Fatalf("live binary does not match original backup after rollback: %s", string(restoredContent))
+	if !strings.Contains(string(restoredContent), "broken bad binary") {
+		t.Fatalf("legacy rollback changed the shared binary: %s", string(restoredContent))
 	}
 
 	_ = backupDir

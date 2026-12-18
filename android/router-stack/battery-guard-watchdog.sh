@@ -1,4 +1,6 @@
 #!/system/bin/sh
+export PATH=/system/bin:/system/xbin:/vendor/bin:/sbin
+unset LD_PRELOAD LD_LIBRARY_PATH
 # Independent fail-open supervisor for 30-battery-guard.sh.
 # This script never disables charging. It can only force charging on and
 # restart a missing or stale primary controller.
@@ -32,9 +34,9 @@ chmod 700 "$STATE_DIR"
 process_matches() {
   candidate=$1
   script_name=$2
-  [ -n "$candidate" ] || return 1
+  case "$candidate" in ''|*[!0-9]*) return 1 ;; esac
   [ -r "/proc/$candidate/cmdline" ] || return 1
-  command_line=$(tr '\000' ' ' < "/proc/$candidate/cmdline" 2>/dev/null)
+  command_line=$(/system/bin/timeout -k 1 2 /system/bin/tr '\000' ' ' < "/proc/$candidate/cmdline" 2>/dev/null) || return 1
   case "$command_line" in
     *"$script_name"*) return 0 ;;
     *) return 1 ;;

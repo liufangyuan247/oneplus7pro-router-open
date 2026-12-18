@@ -13,9 +13,35 @@ case "$ACTION" in
     *) echo "usage: termux-service-guard {audit|repair} [SERVICE ...]" >&2; exit 2 ;;
 esac
 
-service_uid="${TERMUX_SERVICE_UID:-$("$PREFIX/bin/stat" -c '%u' "$HOME_DIR")}"
-service_gid="${TERMUX_SERVICE_GID:-$("$PREFIX/bin/stat" -c '%g' "$HOME_DIR")}"
-current_uid="$("$PREFIX/bin/id" -u)"
+# Admission and offline recovery must not depend on the runtime being admitted.
+if [ -x /system/bin/stat ] && [ -x /system/bin/id ]; then
+    STAT=/system/bin/stat
+    ID=/system/bin/id
+    CHOWN=/system/bin/chown
+    CHMOD=/system/bin/chmod
+else
+    STAT="$PREFIX/bin/stat"
+    ID="$PREFIX/bin/id"
+    CHOWN="$PREFIX/bin/chown"
+    CHMOD="$PREFIX/bin/chmod"
+fi
+current_uid="$("$ID" -u)"
+RUNTIME_RECOVERY="${TERMUX_RUNTIME_RECOVERY:-/data/adb/router-stack/runtime-recovery.sh}"
+if [ "$ACTION" = repair ] && [ "$current_uid" = 0 ] && [ -r "$RUNTIME_RECOVERY" ]; then
+    /system/bin/sh "$RUNTIME_RECOVERY" repair || {
+        echo 'termux-service-guard: offline runtime recovery failed; admission refused' >&2
+        exit 2
+    }
+    if [ -r /data/local/router-releases/manager/recover-pending.sh ]; then
+        /system/bin/sh /data/local/router-releases/manager/recover-pending.sh
+    fi
+fi
+if ! "$PREFIX/bin/stat" -c '%u' "$HOME_DIR" >/dev/null; then
+    echo 'termux-service-guard: Termux runtime unavailable (loader/library failure), not a UID/GID configuration error' >&2
+    exit 2
+fi
+service_uid="${TERMUX_SERVICE_UID:-$("$STAT" -c '%u' "$HOME_DIR")}"
+service_gid="${TERMUX_SERVICE_GID:-$("$STAT" -c '%g' "$HOME_DIR")}"
 errors=0
 repairs=0
 checked_services=0
@@ -39,16 +65,16 @@ ensure_path() {
     kind="$3"
     [ -e "$path" ] || { report_error "missing $kind: $path"; return; }
 
-    actual="$("$PREFIX/bin/stat" -c '%u:%g:%a' "$path" 2>/dev/null || true)"
+    actual="$("$STAT" -c '%u:%g:%a' "$path" 2>/dev/null || true)"
     expected="$service_uid:$service_gid:$wanted_mode"
     [ "$actual" = "$expected" ] && return
 
     if [ "$ACTION" = repair ] && { [ "$current_uid" -eq 0 ] || [ "$current_uid" -eq "$service_uid" ]; }; then
         if [ "$current_uid" -eq 0 ]; then
-            "$PREFIX/bin/chown" "$service_uid:$service_gid" "$path" 2>/dev/null || true
+            "$CHOWN" "$service_uid:$service_gid" "$path" 2>/dev/null || true
         fi
-        "$PREFIX/bin/chmod" "$wanted_mode" "$path" 2>/dev/null || true
-        actual="$("$PREFIX/bin/stat" -c '%u:%g:%a' "$path" 2>/dev/null || true)"
+        "$CHMOD" "$wanted_mode" "$path" 2>/dev/null || true
+        actual="$("$STAT" -c '%u:%g:%a' "$path" 2>/dev/null || true)"
         if [ "$actual" = "$expected" ]; then
             repairs=$((repairs + 1))
             return
@@ -65,6 +91,7 @@ check_optional_file() {
 
 check_service() {
     name="$1"
+    case "$name" in kms|vlmcsd) return ;; esac
     service="$SERVICES/$name"
     [ -d "$service" ] || { report_error "unknown service: $name"; return; }
     checked_services=$((checked_services + 1))
@@ -94,6 +121,7 @@ else
 
     ensure_path "$STACK/bin" 700 'stack bin directory'
     for helper in "$STACK/bin"/*; do
+        case "${helper##*/}" in *kms*|*vlmcsd*) continue ;; esac
         [ -f "$helper" ] || continue
         if [ -x "$helper" ]; then
             ensure_path "$helper" 700 executable
