@@ -885,9 +885,11 @@ write_dnsmasq_config() {
   policy="${2:-direct}"
   case "$policy" in mihomo|direct) ;; *) return 2 ;; esac
   lease_dir=/data/data/com.termux/files/home/router-data/dnsmasq
-  mkdir -p "$lease_dir"
-  touch "$lease_dir/dnsmasq.leases"
-  chown 10207:10207 "$lease_dir" "$lease_dir/dnsmasq.leases" 2>/dev/null || true
+  if [ "${DNSMASQ_CONFIG_VALIDATE_ONLY:-0}" != 1 ]; then
+    mkdir -p "$lease_dir"
+    touch "$lease_dir/dnsmasq.leases"
+    chown 10207:10207 "$lease_dir" "$lease_dir/dnsmasq.leases" 2>/dev/null || true
+  fi
   write_static_hosts_runtime
   {
     cat <<EOF
@@ -972,38 +974,50 @@ ensure_dnsmasq() {
   start_dnsmasq "$lan" "$policy"
 }
 
-ensure_jump() {
-  table="$1" hook="$2" chain="$3"
-  "$IPTABLES" -t "$table" -N "$chain" 2>/dev/null || true
-  "$IPTABLES" -t "$table" -C "$hook" -j "$chain" 2>/dev/null || \
-    "$IPTABLES" -t "$table" -I "$hook" 1 -j "$chain"
-  "$IPTABLES" -t "$table" -F "$chain"
+# Use the same bounded xtables wait for checks and writes. A check returns
+# 0=present, 1=absent, or an error (notably 4=lock/resource unavailable).
+# Never interpret an unavailable check as permission to rebuild live rules.
+ipt() { "$IPTABLES" -w 2 "$@"; }
+ip6t() { "$IP6TABLES" -w 2 "$@"; }
+
+ensure_xtables_jump() {
+  jump_rc=0
+  "$1" -t "$2" -S "$4" >/dev/null 2>&1 || jump_rc=$?
+  case "$jump_rc" in
+    0) ;;
+    1) "$1" -t "$2" -N "$4" || return $? ;;
+    *) return "$jump_rc" ;;
+  esac
+  jump_rc=0
+  "$1" -t "$2" -C "$3" -j "$4" >/dev/null 2>&1 || jump_rc=$?
+  case "$jump_rc" in
+    0) ;;
+    1) "$1" -t "$2" -I "$3" 1 -j "$4" || return $? ;;
+    *) return "$jump_rc" ;;
+  esac
+  "$1" -t "$2" -F "$4"
 }
+
+ensure_jump() { ensure_xtables_jump ipt "$@"; }
 
 remove_jump() {
   table="$1" hook="$2" chain="$3"
-  while "$IPTABLES" -t "$table" -C "$hook" -j "$chain" 2>/dev/null; do
-    "$IPTABLES" -t "$table" -D "$hook" -j "$chain" 2>/dev/null || break
+  while ipt -t "$table" -C "$hook" -j "$chain" 2>/dev/null; do
+    ipt -t "$table" -D "$hook" -j "$chain" 2>/dev/null || break
   done
-  "$IPTABLES" -t "$table" -F "$chain" 2>/dev/null || true
-  "$IPTABLES" -t "$table" -X "$chain" 2>/dev/null || true
+  ipt -t "$table" -F "$chain" 2>/dev/null || true
+  ipt -t "$table" -X "$chain" 2>/dev/null || true
 }
 
-ensure_jump6() {
-  table="$1" hook="$2" chain="$3"
-  "$IP6TABLES" -t "$table" -N "$chain" 2>/dev/null || true
-  "$IP6TABLES" -t "$table" -C "$hook" -j "$chain" 2>/dev/null || \
-    "$IP6TABLES" -t "$table" -I "$hook" 1 -j "$chain"
-  "$IP6TABLES" -t "$table" -F "$chain"
-}
+ensure_jump6() { ensure_xtables_jump ip6t "$@"; }
 
 remove_jump6() {
   table="$1" hook="$2" chain="$3"
-  while "$IP6TABLES" -t "$table" -C "$hook" -j "$chain" 2>/dev/null; do
-    "$IP6TABLES" -t "$table" -D "$hook" -j "$chain" 2>/dev/null || break
+  while ip6t -t "$table" -C "$hook" -j "$chain" 2>/dev/null; do
+    ip6t -t "$table" -D "$hook" -j "$chain" 2>/dev/null || break
   done
-  "$IP6TABLES" -t "$table" -F "$chain" 2>/dev/null || true
-  "$IP6TABLES" -t "$table" -X "$chain" 2>/dev/null || true
+  ip6t -t "$table" -F "$chain" 2>/dev/null || true
+  ip6t -t "$table" -X "$chain" 2>/dev/null || true
 }
 
 apply_ethernet_dhcp_guard() {
@@ -1011,13 +1025,17 @@ apply_ethernet_dhcp_guard() {
   # before interface discovery so Android's IpClient cannot acquire a stale
   # DHCP lease during boot, PPPoE negotiation, or a USB link bounce. The eth+
   # match leaves Wi-Fi DHCP available for rescue access.
-  if "$IPTABLES" -w 2 -t filter -C OUTPUT -j OP7_OUTPUT 2>/dev/null && \
-     "$IPTABLES" -w 2 -t filter -C OP7_OUTPUT -o 'eth+' -p udp --sport 68 --dport 67 -j DROP 2>/dev/null; then
-    return 0
-  fi
-  ensure_jump filter OUTPUT OP7_OUTPUT
-  "$IPTABLES" -w 2 -A OP7_OUTPUT -o 'eth+' -p udp --sport 68 --dport 67 -j DROP
-  "$IPTABLES" -w 2 -A OP7_OUTPUT -j RETURN
+  guard_rc=0
+  ethernet_dhcp_guard_ready || guard_rc=$?
+  case "$guard_rc" in 0) return 0 ;; 1) ;; *) return "$guard_rc" ;; esac
+  ensure_jump filter OUTPUT OP7_OUTPUT || return $?
+  ipt -A OP7_OUTPUT -o 'eth+' -p udp --sport 68 --dport 67 -j DROP || return $?
+  ipt -A OP7_OUTPUT -j RETURN
+}
+
+ethernet_dhcp_guard_ready() {
+  ipt -t filter -C OUTPUT -j OP7_OUTPUT 2>/dev/null || return $?
+  ipt -t filter -C OP7_OUTPUT -o 'eth+' -p udp --sport 68 --dport 67 -j DROP 2>/dev/null
 }
 
 apply_android_dns_guard() {
@@ -1026,18 +1044,22 @@ apply_android_dns_guard() {
   # optical modem (which refuses recursive queries) or at an old LAN gateway.
   # Redirect only those two known-bad local resolvers to the router-owned
   # dnsmasq. Public upstream queries from dnsmasq are left untouched.
-  if "$IPTABLES" -w 2 -t nat -C OUTPUT -j OP7_DNS_OUTPUT 2>/dev/null && \
-     "$IPTABLES" -w 2 -t nat -C OP7_DNS_OUTPUT -p udp -d 192.168.1.1 --dport 53 -j DNAT --to-destination 127.0.0.1:53 2>/dev/null; then
-    return 0
-  fi
-  ensure_jump nat OUTPUT OP7_DNS_OUTPUT
+  guard_rc=0
+  android_dns_guard_ready || guard_rc=$?
+  case "$guard_rc" in 0) return 0 ;; 1) ;; *) return "$guard_rc" ;; esac
+  ensure_jump nat OUTPUT OP7_DNS_OUTPUT || return $?
   for resolver in 192.168.1.1 192.168.3.1; do
-    "$IPTABLES" -w 2 -t nat -A OP7_DNS_OUTPUT -p udp -d "$resolver" --dport 53 \
-      -j DNAT --to-destination 127.0.0.1:53
-    "$IPTABLES" -w 2 -t nat -A OP7_DNS_OUTPUT -p tcp -d "$resolver" --dport 53 \
-      -j DNAT --to-destination 127.0.0.1:53
+    ipt -t nat -A OP7_DNS_OUTPUT -p udp -d "$resolver" --dport 53 \
+      -j DNAT --to-destination 127.0.0.1:53 || return $?
+    ipt -t nat -A OP7_DNS_OUTPUT -p tcp -d "$resolver" --dport 53 \
+      -j DNAT --to-destination 127.0.0.1:53 || return $?
   done
-  "$IPTABLES" -w 2 -t nat -A OP7_DNS_OUTPUT -j RETURN
+  ipt -t nat -A OP7_DNS_OUTPUT -j RETURN
+}
+
+android_dns_guard_ready() {
+  ipt -t nat -C OUTPUT -j OP7_DNS_OUTPUT 2>/dev/null || return $?
+  ipt -t nat -C OP7_DNS_OUTPUT -p udp -d 192.168.1.1 --dport 53 -j DNAT --to-destination 127.0.0.1:53 2>/dev/null
 }
 
 sanitize_lan_ipv4() {
@@ -1062,71 +1084,91 @@ sanitize_lan_ipv4() {
 }
 
 firewall_ready() {
-  "$IPTABLES" -C FORWARD -j OP7_FORWARD >/dev/null 2>&1 && \
-    "$IPTABLES" -t nat -C POSTROUTING -j OP7_POSTROUTING >/dev/null 2>&1
+  ipt -C FORWARD -j OP7_FORWARD >/dev/null 2>&1 || return $?
+  ipt -t nat -C POSTROUTING -j OP7_POSTROUTING >/dev/null 2>&1
+}
+
+firewall_health() {
+  health_rc=0
+  firewall_ready || health_rc=$?
+  case "$health_rc" in 0) echo active ;; 1) echo inactive ;; *) echo unavailable ;; esac
+}
+
+defer_firewall_reconcile() {
+  if [ "$(read_line "$RUNTIME/firewall-deferred" 2>/dev/null || true)" != "$1" ]; then
+    printf '%s\n' "$1" > "$RUNTIME/firewall-deferred"
+    log "warning: firewall reconciliation deferred (exit $1); preserving live rules and retrying"
+  fi
+}
+
+clear_firewall_deferred() {
+  if [ -f "$RUNTIME/firewall-deferred" ]; then
+    rm -f "$RUNTIME/firewall-deferred"
+    log 'firewall checks recovered; normal reconciliation resumed'
+  fi
 }
 
 apply_firewall() {
   wan="$1" lan="$2" ppp="$3"
-  ensure_jump filter INPUT OP7_INPUT
-  ensure_jump filter FORWARD OP7_FORWARD
-  apply_ethernet_dhcp_guard
-  apply_android_dns_guard
-  ensure_jump nat POSTROUTING OP7_POSTROUTING
+  ensure_jump filter INPUT OP7_INPUT || return $?
+  ensure_jump filter FORWARD OP7_FORWARD || return $?
+  apply_ethernet_dhcp_guard || return $?
+  apply_android_dns_guard || return $?
+  ensure_jump nat POSTROUTING OP7_POSTROUTING || return $?
 
   # The transparent listener is not a public LAN proxy. TPROXY packets retain
   # their original destination port and carry our mark; reject only an
   # unmarked client that explicitly connects to the implementation port.
-  "$IPTABLES" -A OP7_INPUT -i "$lan" -p tcp --dport "$MIHOMO_TPROXY_PORT" \
-    -m mark ! --mark "$TPROXY_MARK/$TPROXY_MASK" -j REJECT
-  "$IPTABLES" -A OP7_INPUT -i "$lan" -p udp --dport "$MIHOMO_TPROXY_PORT" \
-    -m mark ! --mark "$TPROXY_MARK/$TPROXY_MASK" -j DROP
-  "$IPTABLES" -A OP7_INPUT -i "$lan" -j ACCEPT
-  "$IPTABLES" -A OP7_INPUT -i tailscale0 -j ACCEPT 2>/dev/null || true
-  "$IPTABLES" -A OP7_INPUT -p udp --dport 41641 -j ACCEPT
-  "$IPTABLES" -A OP7_INPUT -i "$ppp" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  "$IPTABLES" -A OP7_INPUT -i "$ppp" -j DROP
-  "$IPTABLES" -A OP7_INPUT -j RETURN
+  ipt -A OP7_INPUT -i "$lan" -p tcp --dport "$MIHOMO_TPROXY_PORT" \
+    -m mark ! --mark "$TPROXY_MARK/$TPROXY_MASK" -j REJECT || return $?
+  ipt -A OP7_INPUT -i "$lan" -p udp --dport "$MIHOMO_TPROXY_PORT" \
+    -m mark ! --mark "$TPROXY_MARK/$TPROXY_MASK" -j DROP || return $?
+  ipt -A OP7_INPUT -i "$lan" -j ACCEPT || return $?
+  ipt -A OP7_INPUT -i tailscale0 -j ACCEPT 2>/dev/null || true
+  ipt -A OP7_INPUT -p udp --dport 41641 -j ACCEPT || return $?
+  ipt -A OP7_INPUT -i "$ppp" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT || return $?
+  ipt -A OP7_INPUT -i "$ppp" -j DROP || return $?
+  ipt -A OP7_INPUT -j RETURN || return $?
 
-  "$IPTABLES" -A OP7_FORWARD -i "$lan" -o "$ppp" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
-  "$IPTABLES" -A OP7_FORWARD -i "$lan" -o "$ppp" -j ACCEPT
-  "$IPTABLES" -A OP7_FORWARD -i "$ppp" -o "$lan" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  ipt -A OP7_FORWARD -i "$lan" -o "$ppp" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu || return $?
+  ipt -A OP7_FORWARD -i "$lan" -o "$ppp" -j ACCEPT || return $?
+  ipt -A OP7_FORWARD -i "$ppp" -o "$lan" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT || return $?
   # Mihomo owns the only transparent TUN. Android's tetherctrl_FORWARD chain
   # ends in DROP, so forwarded LAN packets need an explicit path in both
   # directions. If Mihomo is stopped its auto-route disappears and the normal
   # ppp0 rules above provide physical fail-open routing immediately.
-  "$IPTABLES" -A OP7_FORWARD -i "$lan" -o "$MIHOMO_TUN" -j ACCEPT
-  "$IPTABLES" -A OP7_FORWARD -i "$MIHOMO_TUN" -o "$lan" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  "$IPTABLES" -A OP7_FORWARD -i "$lan" -o "$wan" -d 192.168.1.1/32 -j ACCEPT
-  "$IPTABLES" -A OP7_FORWARD -i "$ppp" -o "$lan" -j DROP
-  "$IPTABLES" -A OP7_FORWARD -i tailscale0 -o "$lan" -j ACCEPT 2>/dev/null || true
-  "$IPTABLES" -A OP7_FORWARD -i "$lan" -o tailscale0 -j ACCEPT 2>/dev/null || true
-  "$IPTABLES" -A OP7_FORWARD -j RETURN
+  ipt -A OP7_FORWARD -i "$lan" -o "$MIHOMO_TUN" -j ACCEPT || return $?
+  ipt -A OP7_FORWARD -i "$MIHOMO_TUN" -o "$lan" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT || return $?
+  ipt -A OP7_FORWARD -i "$lan" -o "$wan" -d 192.168.1.1/32 -j ACCEPT || return $?
+  ipt -A OP7_FORWARD -i "$ppp" -o "$lan" -j DROP || return $?
+  ipt -A OP7_FORWARD -i tailscale0 -o "$lan" -j ACCEPT 2>/dev/null || true
+  ipt -A OP7_FORWARD -i "$lan" -o tailscale0 -j ACCEPT 2>/dev/null || true
+  ipt -A OP7_FORWARD -j RETURN || return $?
 
-  "$IPTABLES" -t nat -A OP7_POSTROUTING -s "$LAN_SUBNET" -o "$ppp" -j MASQUERADE
-  "$IPTABLES" -t nat -A OP7_POSTROUTING -s "$LAN_SUBNET" -d 192.168.1.1/32 -o "$wan" -j SNAT --to-source 192.168.1.2
+  ipt -t nat -A OP7_POSTROUTING -s "$LAN_SUBNET" -o "$ppp" -j MASQUERADE || return $?
+  ipt -t nat -A OP7_POSTROUTING -s "$LAN_SUBNET" -d 192.168.1.1/32 -o "$wan" -j SNAT --to-source 192.168.1.2 || return $?
 
-  ensure_jump6 filter INPUT OP7_INPUT
-  ensure_jump6 filter FORWARD OP7_FORWARD
+  ensure_jump6 filter INPUT OP7_INPUT || return $?
+  ensure_jump6 filter FORWARD OP7_FORWARD || return $?
 
-  "$IP6TABLES" -A OP7_INPUT -i lo -j ACCEPT
-  "$IP6TABLES" -A OP7_INPUT -i "$lan" -j ACCEPT
-  "$IP6TABLES" -A OP7_INPUT -i tailscale0 -j ACCEPT 2>/dev/null || true
-  "$IP6TABLES" -A OP7_INPUT -p ipv6-icmp -j ACCEPT
-  "$IP6TABLES" -A OP7_INPUT -p udp --dport 41641 -j ACCEPT
-  "$IP6TABLES" -A OP7_INPUT -i "$ppp" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  "$IP6TABLES" -A OP7_INPUT -i "$ppp" -j DROP
-  "$IP6TABLES" -A OP7_INPUT -j RETURN
+  ip6t -A OP7_INPUT -i lo -j ACCEPT || return $?
+  ip6t -A OP7_INPUT -i "$lan" -j ACCEPT || return $?
+  ip6t -A OP7_INPUT -i tailscale0 -j ACCEPT 2>/dev/null || true
+  ip6t -A OP7_INPUT -p ipv6-icmp -j ACCEPT || return $?
+  ip6t -A OP7_INPUT -p udp --dport 41641 -j ACCEPT || return $?
+  ip6t -A OP7_INPUT -i "$ppp" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT || return $?
+  ip6t -A OP7_INPUT -i "$ppp" -j DROP || return $?
+  ip6t -A OP7_INPUT -j RETURN || return $?
 
-  "$IP6TABLES" -A OP7_FORWARD -i "$lan" -o "$ppp" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
-  "$IP6TABLES" -A OP7_FORWARD -i "$lan" -o "$ppp" -j ACCEPT
-  "$IP6TABLES" -A OP7_FORWARD -i "$ppp" -o "$lan" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  "$IP6TABLES" -A OP7_FORWARD -i "$lan" -o "$MIHOMO_TUN" -j ACCEPT 2>/dev/null || true
-  "$IP6TABLES" -A OP7_FORWARD -i "$MIHOMO_TUN" -o "$lan" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || true
-  "$IP6TABLES" -A OP7_FORWARD -i "$ppp" -o "$lan" -j DROP
-  "$IP6TABLES" -A OP7_FORWARD -i tailscale0 -o "$lan" -j ACCEPT 2>/dev/null || true
-  "$IP6TABLES" -A OP7_FORWARD -i "$lan" -o tailscale0 -j ACCEPT 2>/dev/null || true
-  "$IP6TABLES" -A OP7_FORWARD -j RETURN
+  ip6t -A OP7_FORWARD -i "$lan" -o "$ppp" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu || return $?
+  ip6t -A OP7_FORWARD -i "$lan" -o "$ppp" -j ACCEPT || return $?
+  ip6t -A OP7_FORWARD -i "$ppp" -o "$lan" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT || return $?
+  ip6t -A OP7_FORWARD -i "$lan" -o "$MIHOMO_TUN" -j ACCEPT 2>/dev/null || true
+  ip6t -A OP7_FORWARD -i "$MIHOMO_TUN" -o "$lan" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || true
+  ip6t -A OP7_FORWARD -i "$ppp" -o "$lan" -j DROP || return $?
+  ip6t -A OP7_FORWARD -i tailscale0 -o "$lan" -j ACCEPT 2>/dev/null || true
+  ip6t -A OP7_FORWARD -i "$lan" -o tailscale0 -j ACCEPT 2>/dev/null || true
+  ip6t -A OP7_FORWARD -j RETURN || return $?
 
   # Reassert the independent ingress boundary after rebuilding INPUT jumps.
   if [ -x /data/adb/router-security/apply ]; then
@@ -1227,8 +1269,8 @@ remove_mihomo_tproxy_policy() {
   for net_path in "$NET_CLASS"/*; do
     [ -e "$net_path" ] || continue
     iface="${net_path##*/}"
-    while "$IPTABLES" -w 2 -t mangle -C PREROUTING -i "$iface" -s "$LAN_SUBNET" -j OP7_TPROXY 2>/dev/null; do
-      "$IPTABLES" -w 2 -t mangle -D PREROUTING -i "$iface" -s "$LAN_SUBNET" -j OP7_TPROXY 2>/dev/null || break
+    while ipt -t mangle -C PREROUTING -i "$iface" -s "$LAN_SUBNET" -j OP7_TPROXY 2>/dev/null; do
+      ipt -t mangle -D PREROUTING -i "$iface" -s "$LAN_SUBNET" -j OP7_TPROXY 2>/dev/null || break
     done
   done
   remove_jump mangle PREROUTING OP7_TPROXY
@@ -1250,29 +1292,34 @@ mihomo_tproxy_bypass_ready() {
   active_bypass="$(cat "$TPROXY_BYPASS_STATE" 2>/dev/null || true)"
   [ "$current_bypass" = "$active_bypass" ] || return 1
   for bypass_ip in $current_bypass; do
-    "$IPTABLES" -w 2 -t mangle -C OP7_TPROXY -s "$bypass_ip" -j RETURN 2>/dev/null || return 1
+    ipt -t mangle -C OP7_TPROXY -s "$bypass_ip" -j RETURN 2>/dev/null || return $?
   done
 }
 
 mihomo_tproxy_policy_ready() {
   lan="$1"
   [ "$(cat "$TPROXY_STATE" 2>/dev/null || true)" = "$lan" ] || return 1
-  mihomo_tproxy_bypass_ready || return 1
+  mihomo_tproxy_bypass_ready || return $?
   "$IP" rule show priority "$RULE_TPROXY" 2>/dev/null | \
     grep -Eq "^${RULE_TPROXY}:.*fwmark ${TPROXY_MARK}(/${TPROXY_MASK})?.*iif ${lan}.*lookup ${TABLE_TPROXY}([[:space:]]|$)" || return 1
   "$IP" route show table "$TABLE_TPROXY" 2>/dev/null | grep -q '^local default dev lo' || return 1
-  "$IPTABLES" -w 2 -t mangle -C PREROUTING -i "$lan" -s "$LAN_SUBNET" -j OP7_TPROXY 2>/dev/null || return 1
-  "$IPTABLES" -w 2 -t mangle -C OP7_TPROXY -p tcp -j TPROXY \
+  ipt -t mangle -C PREROUTING -i "$lan" -s "$LAN_SUBNET" -j OP7_TPROXY 2>/dev/null || return $?
+  ipt -t mangle -C OP7_TPROXY -p tcp -j TPROXY \
     --on-ip 127.0.0.1 --on-port "$MIHOMO_TPROXY_PORT" \
-    --tproxy-mark "$TPROXY_MARK/$TPROXY_MASK" 2>/dev/null || return 1
-  "$IPTABLES" -w 2 -t mangle -C OP7_TPROXY -p udp -j TPROXY \
+    --tproxy-mark "$TPROXY_MARK/$TPROXY_MASK" 2>/dev/null || return $?
+  ipt -t mangle -C OP7_TPROXY -p udp -j TPROXY \
     --on-ip 127.0.0.1 --on-port "$MIHOMO_TPROXY_PORT" \
     --tproxy-mark "$TPROXY_MARK/$TPROXY_MASK" 2>/dev/null
 }
 
 apply_mihomo_tproxy_policy() {
   lan="$1"
-  mihomo_tproxy_policy_ready "$lan" && return 0
+  tproxy_read_rc=0
+  ipt -t mangle -S OP7_TPROXY >/dev/null 2>&1 || tproxy_read_rc=$?
+  case "$tproxy_read_rc" in 0|1) ;; *) return "$tproxy_read_rc" ;; esac
+  tproxy_ready_rc=0
+  mihomo_tproxy_policy_ready "$lan" || tproxy_ready_rc=$?
+  case "$tproxy_ready_rc" in 0) return 0 ;; 1) ;; *) return "$tproxy_ready_rc" ;; esac
 
   # Install route/rule before the netfilter jump, so there is no interval in
   # which marked packets can escape into Android's unrelated routing tables.
@@ -1283,27 +1330,29 @@ apply_mihomo_tproxy_policy() {
   # be routed back to its listener and time out in a loop.
   "$IP" rule add priority "$RULE_TPROXY" iif "$lan" \
     fwmark "$TPROXY_MARK/$TPROXY_MASK" lookup "$TABLE_TPROXY" || return 1
-  "$IPTABLES" -w 2 -t mangle -N OP7_TPROXY 2>/dev/null || true
-  "$IPTABLES" -w 2 -t mangle -F OP7_TPROXY
+  tproxy_create_rc=0
+  ipt -t mangle -N OP7_TPROXY 2>/dev/null || tproxy_create_rc=$?
+  case "$tproxy_create_rc" in 0|1) ;; *) return "$tproxy_create_rc" ;; esac
+  ipt -t mangle -F OP7_TPROXY || return $?
   bypass_list=""
   if [ -r "$MIHOMO_DATA/client-bypass-ipv4.txt" ]; then
     bypass_list="$("$GAWK" '{ sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); if ($0 != "") print }' "$MIHOMO_DATA/client-bypass-ipv4.txt" 2>/dev/null | sort -u || true)"
     for bypass_ip in $bypass_list; do
-      "$IPTABLES" -w 2 -t mangle -A OP7_TPROXY -s "$bypass_ip" -j RETURN
+      ipt -t mangle -A OP7_TPROXY -s "$bypass_ip" -j RETURN || return $?
     done
   fi
   for subnet in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 \
     169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4; do
-    "$IPTABLES" -w 2 -t mangle -A OP7_TPROXY -d "$subnet" -j RETURN
+    ipt -t mangle -A OP7_TPROXY -d "$subnet" -j RETURN || return $?
   done
-  "$IPTABLES" -w 2 -t mangle -A OP7_TPROXY -p tcp -j TPROXY \
+  ipt -t mangle -A OP7_TPROXY -p tcp -j TPROXY \
     --on-ip 127.0.0.1 --on-port "$MIHOMO_TPROXY_PORT" \
-    --tproxy-mark "$TPROXY_MARK/$TPROXY_MASK"
-  "$IPTABLES" -w 2 -t mangle -A OP7_TPROXY -p udp -j TPROXY \
+    --tproxy-mark "$TPROXY_MARK/$TPROXY_MASK" || return $?
+  ipt -t mangle -A OP7_TPROXY -p udp -j TPROXY \
     --on-ip 127.0.0.1 --on-port "$MIHOMO_TPROXY_PORT" \
-    --tproxy-mark "$TPROXY_MARK/$TPROXY_MASK"
-  "$IPTABLES" -w 2 -t mangle -A OP7_TPROXY -j RETURN
-  "$IPTABLES" -w 2 -t mangle -I PREROUTING 1 -i "$lan" -s "$LAN_SUBNET" -j OP7_TPROXY
+    --tproxy-mark "$TPROXY_MARK/$TPROXY_MASK" || return $?
+  ipt -t mangle -A OP7_TPROXY -j RETURN || return $?
+  ipt -t mangle -I PREROUTING 1 -i "$lan" -s "$LAN_SUBNET" -j OP7_TPROXY || return $?
   printf '%s\n' "$lan" > "$TPROXY_STATE"
   printf '%s\n' "$bypass_list" > "$TPROXY_BYPASS_STATE"
   log "enabled LAN Mihomo TPROXY: $LAN_SUBNET iif $lan port $MIHOMO_TPROXY_PORT"
@@ -1343,10 +1392,16 @@ reconcile_lan_data_plane() {
   fi
   sync_mihomo_lan_policy "$lan" "$desired"
   if [ "$desired" = mihomo ] && mihomo_tproxy_listener_ready; then
-    if ! apply_mihomo_tproxy_policy "$lan"; then
-      remove_mihomo_tproxy_policy
-      log 'LAN Mihomo TPROXY unavailable; retaining TUN forwarding path'
-    fi
+    tproxy_rc=0
+    apply_mihomo_tproxy_policy "$lan" || tproxy_rc=$?
+    case "$tproxy_rc" in
+      0) ;;
+      1)
+        remove_mihomo_tproxy_policy
+        log 'LAN Mihomo TPROXY unavailable; retaining TUN forwarding path'
+        ;;
+      *) return "$tproxy_rc" ;; # Keep the existing route, DNS and rules on an unreadable state.
+    esac
   else
     remove_mihomo_tproxy_policy
   fi
@@ -1665,18 +1720,18 @@ publish_interfaces() {
 
 activate_router() {
   wan="$1" lan="$2" ppp="$3"
-  "$IP" link set "$lan" up
+  "$IP" link set "$lan" up || return $?
   sanitize_lan_ipv4 "$lan"
-  "$IP" addr replace "$LAN_ADDRESS" dev "$lan"
+  "$IP" addr replace "$LAN_ADDRESS" dev "$lan" || return $?
   sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
   sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null 2>&1 || true
   sysctl -w "net.ipv4.conf.$lan.rp_filter=0" >/dev/null 2>&1 || true
   sysctl -w "net.ipv4.conf.$wan.rp_filter=0" >/dev/null 2>&1 || true
   sysctl -w "net.ipv4.conf.$ppp.rp_filter=0" >/dev/null 2>&1 || true
-  apply_ppp_queue "$ppp"
-  apply_routes "$wan" "$lan" "$ppp"
-  reconcile_lan_data_plane "$lan"
-  apply_firewall "$wan" "$lan" "$ppp"
+  apply_ppp_queue "$ppp" || return $?
+  apply_routes "$wan" "$lan" "$ppp" || return $?
+  reconcile_lan_data_plane "$lan" || return $?
+  apply_firewall "$wan" "$lan" "$ppp" || return $?
   if [ "${DISABLE_WIFI_ON_ACTIVE:-0}" = "1" ]; then
     # The phone must not associate with the downstream AP while routing it.
     # Doing so creates a layer-2 loop and lets Android's Wi-Fi route compete
@@ -1710,7 +1765,7 @@ cleanup_runtime() {
   rm -f "$ADMIN_INTERFACES"
 }
 
-validate() {
+validate() (
   load_config
   for binary in "$IP" "$IPTABLES" "$IP6TABLES" "$TC" "$DNSMASQ" "$PPPOE" "$PPPD" "$CURL" "$GAWK" "$SS"; do
     [ -x "$binary" ] || { echo "missing $binary" >&2; exit 1; }
@@ -1718,11 +1773,18 @@ validate() {
   wan="$(resolve_wan_iface)"
   lan="$(resolve_lan_iface "$wan")"
   [ "$wan" != "$lan" ]
+  # Preflight must not replace a live proxy-aware DNS config with a direct
+  # one, rewrite static hosts, touch leases or overwrite PPP credentials.
+  validation_root=$(mktemp -d "$BASE/.validate.XXXXXX")
+  trap 'rm -rf "$validation_root"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  RUNTIME="$validation_root"
+  DNSMASQ_STATIC_HOSTS="$RUNTIME/dnsmasq-static-hosts"
+  DNSMASQ_CONFIG_VALIDATE_ONLY=1
+  PPPD_OPTIONS="$RUNTIME/pppd.options"
   write_dnsmasq_config "$lan" direct
   "$DNSMASQ" --test --conf-file="$RUNTIME/dnsmasq.conf"
-  live_pppd_options="$PPPD_OPTIONS"
-  PPPD_OPTIONS="$RUNTIME/pppd.options.validate.$$"
-  trap 'rm -f "$PPPD_OPTIONS"' EXIT INT TERM
   backend="$(select_pppoe_backend 2>/dev/null || true)"
   [ -n "$backend" ] || { echo "kernel PPPoE plugin unavailable: $PPPOE_PLUGIN" >&2; exit 1; }
   if [ "$backend" = kernel ]; then
@@ -1732,11 +1794,8 @@ validate() {
     }
   fi
   write_ppp_options "$wan" "$backend"
-  rm -f "$PPPD_OPTIONS"
-  PPPD_OPTIONS="$live_pppd_options"
-  trap - EXIT INT TERM
   echo "VALID WAN=$wan LAN=$lan ENGINE=mihomo MODE=$(mihomo_mode)"
-}
+)
 
 status() {
   load_config || true
@@ -1785,7 +1844,7 @@ status() {
   echo "codex_dns=integrated"
   echo "codex_targets=geosite"
   echo "codex_policy=$(mihomo_tun_ready && [ "$mode" = rule ] && echo active || echo inactive)"
-  echo "firewall=$(firewall_ready && echo active || echo inactive)"
+  echo "firewall=$(firewall_health)"
 }
 
 daemon() {
@@ -1828,14 +1887,20 @@ daemon() {
       sleep 10
       continue
     fi
-    apply_ethernet_dhcp_guard
-    apply_android_dns_guard
+    firewall_rc=0
+    apply_ethernet_dhcp_guard || firewall_rc=$?
+    if [ "$firewall_rc" = 0 ]; then apply_android_dns_guard || firewall_rc=$?; fi
+    if [ "$firewall_rc" != 0 ]; then
+      defer_firewall_reconcile "$firewall_rc"
+      sleep 5
+      continue
+    fi
     wan="$(resolve_wan_iface 2>/dev/null || true)"
     lan="$(resolve_lan_iface "$wan" 2>/dev/null || true)"
     if [ -z "$wan" ] || [ -z "$lan" ]; then
       if [ -f "$ACTIVE" ] || pid_alive "$PPPD_PID" || managed_dnsmasq_alive; then
         cleanup_runtime
-        apply_ethernet_dhcp_guard
+        apply_ethernet_dhcp_guard || defer_firewall_reconcile "$?"
         log "router inactive: one or both USB Ethernet adapters disappeared"
       fi
       log "waiting for both USB Ethernet adapters"
@@ -1871,8 +1936,20 @@ daemon() {
     if [ -n "$ppp" ] && has_carrier "$lan"; then
       current="$(read_line "$RUNTIME/interfaces" 2>/dev/null || true)"
       desired="$wan $lan $ppp"
-      if [ ! -f "$ACTIVE" ] || [ "$current" != "$desired" ] || ! firewall_ready; then
-        activate_router "$wan" "$lan" "$ppp"
+      firewall_rc=0
+      firewall_ready || firewall_rc=$?
+      case "$firewall_rc" in
+        0|1) ;;
+        *) defer_firewall_reconcile "$firewall_rc"; sleep 5; continue ;;
+      esac
+      if [ ! -f "$ACTIVE" ] || [ "$current" != "$desired" ] || [ "$firewall_rc" = 1 ]; then
+        if activate_router "$wan" "$lan" "$ppp"; then
+          clear_firewall_deferred
+        else
+          defer_firewall_reconcile "$?"
+          sleep 5
+          continue
+        fi
         reconcile_counter=0
       else
         reconcile_counter=$((reconcile_counter + 1))
@@ -1883,11 +1960,18 @@ daemon() {
           ensure_ipv4_address "$lan" "$LAN_ADDRESS"
           apply_ppp_queue "$ppp"
           apply_routes "$wan" "$lan" "$ppp"
-          reconcile_lan_data_plane "$lan"
+          if reconcile_lan_data_plane "$lan"; then
+            clear_firewall_deferred
+          else
+            defer_firewall_reconcile "$?"
+            sleep 5
+            continue
+          fi
           publish_interfaces "$wan" "$lan" "$ppp"
           reconcile_wifi_disabled
         fi
       fi
+      if [ "$firewall_rc" = 0 ]; then clear_firewall_deferred; fi
       if ! record_pppoe_backend_success "$ppp"; then
         if fallback_unproven_kernel_pppoe "$wan"; then
           # The fallback has replaced the failed kernel attempt.  Let the next

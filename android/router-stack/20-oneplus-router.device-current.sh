@@ -119,7 +119,8 @@ done
       if [ $((monitor_now - monitor_stamp)) -gt 120 ]; then
         for monitor_pid in $(pidof sh 2>/dev/null); do
           monitor_cmd=$(/system/bin/timeout -k 1 2 tr '\000' ' ' <"/proc/$monitor_pid/cmdline" 2>/dev/null || true)
-          if [ "$monitor_cmd" = '/system/bin/sh /data/adb/service.d/27-router-monitor.sh --watch ' ]; then
+          if [ "$monitor_cmd" = '/system/bin/sh /data/adb/service.d/27-router-monitor.sh --watch' ] ||
+             [ "$monitor_cmd" = '/system/bin/sh /data/adb/service.d/27-router-monitor.sh --watch ' ]; then
             kill -TERM "$monitor_pid" 2>/dev/null || true
           fi
         done

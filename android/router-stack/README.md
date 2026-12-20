@@ -229,6 +229,14 @@ available.
 - The network manager and supervisor use atomic single-instance locks, adopt a
   verified existing dnsmasq during live updates, and leave an already-correct
   priority-9000 policy rule in place.
+- Netfilter checks distinguish missing rules from unavailable state. Both IPv4
+  and IPv6 commands wait for the xtables lock; a busy check defers reconciliation
+  instead of flushing rules, withdrawing transparent proxy policy or exiting
+  the manager. State changes are logged once and recovery clears the warning.
+  The isolated lock test uses a separate network namespace and lock file.
+  Candidate validation generates DNS/static-hosts/PPP files in a temporary
+  private directory and preserves live configuration. Activation verifies
+  exact process arguments, including Android procfs without a final NUL.
 - Steady-state reconciliation disables Wi-Fi only when `wlan0` reappears;
   initial router activation still issues the disable command. Battery and
   performance workers use shell builtins for one-line sysfs reads. Battery

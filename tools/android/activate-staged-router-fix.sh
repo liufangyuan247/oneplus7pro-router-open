@@ -1,5 +1,7 @@
 #!/system/bin/sh
 set -eu
+export PATH=/system/bin:/system/xbin:/vendor/bin:/sbin
+unset LD_PRELOAD LD_LIBRARY_PATH
 
 BASE=/data/adb/router-network
 SERVICE=/data/adb/service.d/22-router-network.sh
@@ -24,6 +26,23 @@ stop_pidfile_process() {
   [ -s "$pidfile" ] || return 0
   pid="$(cat "$pidfile" 2>/dev/null || true)"
   process_alive "$pid" || { rm -f "$pidfile"; return 0; }
+  # A stale pidfile must never select an unrelated application service.
+  case "$pidfile" in
+    "$SUPERVISOR_PID") expected="$SERVICE supervise" ;;
+    "$MANAGER_PID") expected="$BASE/router-network daemon" ;;
+    *) echo 'Refusing to signal an unsupported pidfile' >&2; return 1 ;;
+  esac
+  command_line=$(/system/bin/timeout -k 1 2 /system/bin/tr '\000' ' ' < "/proc/$pid/cmdline") || return 1
+  [ "$(stat -c '%u' "/proc/$pid")" = 0 ] || return 1
+  # Android procfs does not always terminate its final argument with NUL.
+  # These fixed executable paths have no whitespace or glob characters.
+  set -f
+  set -- $command_line
+  set +f
+  if [ "$#" != 3 ] || [ "$1" != /system/bin/sh ] || [ "$2 $3" != "$expected" ]; then
+    echo 'Pidfile process identity mismatch; no signal sent' >&2
+    return 1
+  fi
   kill -TERM "$pid" 2>/dev/null || true
   elapsed=0
   while process_alive "$pid" && [ "$elapsed" -lt 10 ]; do
