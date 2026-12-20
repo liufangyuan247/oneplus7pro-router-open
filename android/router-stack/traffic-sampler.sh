@@ -1,19 +1,21 @@
 #!/system/bin/sh
 # Passive IPv4 accounting. Never changes packet verdicts, routes or NAT.
 set -eu
-PREFIX=/data/data/com.termux/files/usr
 # Native Android tools avoid Termux executable startup overhead in the loop.
-PATH="/system/bin:$PREFIX/bin"
+export PATH=/system/bin:/system/xbin
+unset LD_PRELOAD LD_LIBRARY_PATH
 HOME_DIR=/data/data/com.termux/files/home
 BASE=/data/adb/router-network
 STATE="$HOME_DIR/router-data/admin"
 IPT=/system/bin/iptables
 mkdir -p "$BASE/runtime" "$STATE"
-# Android mksh closes high numbered shell descriptors on exec. Let flock own
-# the descriptor rather than passing an exec 9 descriptor to a child process.
+# Android mksh closes high numbered shell descriptors on exec. FD 0 survives;
+# the parent shell keeps its open file description after the flock applet exits.
 if [ "${1:-}" != --locked ]; then
-  exec "$PREFIX/bin/flock" -n "$BASE/runtime/traffic.lock" /system/bin/sh "$0" --locked
+  : >>"$BASE/runtime/traffic.lock"
+  exec /system/bin/sh "$0" --locked <"$BASE/runtime/traffic.lock"
 fi
+/system/bin/flock -n 0 || exit 0
 umask 077
 owner="$(stat -c '%u:%g' "$HOME_DIR")"
 boot="$(cat /proc/sys/kernel/random/boot_id)"

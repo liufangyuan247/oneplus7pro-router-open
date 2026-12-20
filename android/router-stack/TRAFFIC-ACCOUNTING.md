@@ -45,6 +45,14 @@ clang -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
 独占锁避免重复的守护或采样进程。网络需要已有 `armed` 状态和
 `admin/active-interfaces`，后者由网络管理器提供物理 WAN、LAN、实际 WAN 三个接口。
 
+开机守护与采样脚本只使用 Android 原生工具，并清除继承的 `LD_PRELOAD` /
+`LD_LIBRARY_PATH`；不依赖 Termux 的 nohup、flock 或共享运行库。Android toybox
+的 flock 只接受描述符，通过标准输入 FD 0 持有锁，避免 mksh 关闭高编号描述符。
+采样器失败后守护每 10 秒重试；最后错误保存在 `runtime/traffic-error.log`，
+退出时间和状态在 `runtime/traffic-watchdog-status`，均为覆盖写入的有界文件。
+这能在 Termux 工具暂不可启动、用户数据尚未解锁或接口尚未恢复时继续等待恢复。
+内核计数链在重启后丢失时会重新建立，累计值从新规则开始，停采期间流量无法补回。
+
 代码装在 root 私有目录，发布数据只有 Termux 用户可读。设备地址与实际
 采样结果不应提交到公共仓库。需要检查原生读取结果时，可以使用
 `traffic-collector probe WAN接口 LAN接口 TermuxUID:TermuxGID --probe`，只输出
