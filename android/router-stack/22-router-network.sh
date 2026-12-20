@@ -1,4 +1,7 @@
 #!/system/bin/sh
+# Network supervision must remain usable while the Termux runtime is broken.
+export PATH=/system/bin:/system/xbin:/vendor/bin:/sbin
+unset LD_PRELOAD LD_LIBRARY_PATH
 
 BASE="${ROUTER_SAFETY_BASE:-/data/adb/router-network}"
 SERVICE="${ROUTER_SERVICE_PATH:-/data/adb/service.d/22-router-network.sh}"
@@ -13,7 +16,7 @@ LOCKDIR="$BASE/runtime/supervisor.lock"
 LOG="$BASE/service.log"
 LOG_MAX_BYTES="${ROUTER_SERVICE_LOG_MAX_BYTES:-1048576}"
 LOG_KEEP_BYTES="${ROUTER_SERVICE_LOG_KEEP_BYTES:-262144}"
-TIMEOUT_BIN=/data/data/com.termux/files/usr/bin/timeout
+TIMEOUT_BIN=/system/bin/timeout
 HEALTH_INTERVAL="${ROUTER_HEALTH_INTERVAL:-10}"
 HEALTH_SUCCESSES="${ROUTER_HEALTH_SUCCESSES:-3}"
 HEALTH_TIMEOUT="${ROUTER_HEALTH_TIMEOUT:-150}"
@@ -170,7 +173,7 @@ manager_status() {
   output="$BASE/runtime/supervisor-status.$$"
   mkdir -p "$BASE/runtime"
   if [ -x "$TIMEOUT_BIN" ]; then
-    "$TIMEOUT_BIN" 5 "$MANAGER" status > "$output" 2>&1 || return 1
+    "$TIMEOUT_BIN" -k 1 5 "$MANAGER" status > "$output" 2>&1 || return 1
   else
     "$MANAGER" status > "$output" 2>&1 || return 1
   fi

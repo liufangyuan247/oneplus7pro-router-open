@@ -83,6 +83,10 @@ for logfile in keeper supervisor; do
 done
 
 (
+  # Mutual supervision must not create a second keeper or supervisor.
+  : >> "$LOGROOT/keeper.lock"
+  exec 0<"$LOGROOT/keeper.lock"
+  /system/bin/flock -n 0 || exit 0
   count=0
   while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$count" -lt 120 ]; do
     sleep 2
@@ -107,6 +111,21 @@ done
 
   wake_held=0
   while :; do
+    date +%s > "$LOGROOT/keeper.heartbeat.new"
+    mv -f "$LOGROOT/keeper.heartbeat.new" "$LOGROOT/keeper.heartbeat"
+    if [ -x /data/adb/service.d/27-router-monitor.sh ]; then
+      monitor_stamp=$(stat -c '%Y' "$LOGROOT/monitor.heartbeat" 2>/dev/null || echo 0)
+      monitor_now=$(date +%s)
+      if [ $((monitor_now - monitor_stamp)) -gt 120 ]; then
+        for monitor_pid in $(pidof sh 2>/dev/null); do
+          monitor_cmd=$(/system/bin/timeout -k 1 2 tr '\000' ' ' <"/proc/$monitor_pid/cmdline" 2>/dev/null || true)
+          if [ "$monitor_cmd" = '/system/bin/sh /data/adb/service.d/27-router-monitor.sh --watch ' ]; then
+            kill -TERM "$monitor_pid" 2>/dev/null || true
+          fi
+        done
+      fi
+      /system/bin/sh /data/adb/service.d/27-router-monitor.sh
+    fi
     ensure_ax88179b_vendor_config
 
     if [ -f "$STACK/enabled" ] && [ -x "$STACK/bin/supervisor" ]; then
@@ -126,7 +145,7 @@ done
         fi
         "$PREFIX/bin/setpriv" \
           --reuid "$TERMUX_UID" --regid "$TERMUX_UID" --groups "$TERMUX_GIDS" \
-          "$STACK/bin/supervisor" >> "$LOGROOT/supervisor.log" 2>&1 &
+          "$STACK/bin/supervisor" >> "$LOGROOT/supervisor.log" 2>&1 </dev/null &
         sleep 3
         # runsv creates control FIFOs from the Magisk SELinux domain. Restore
         # the Termux app's MCS categories so routerctl can manage them later.
@@ -152,7 +171,7 @@ done
          [ -x /data/local/router-releases/bin/router-release ]; then
         RELEASE_CLEANUP_NEXT=$((release_uptime + 3600))
         (/system/bin/timeout -k 2 90 /system/bin/nice -n 15 \
-          /data/local/router-releases/bin/router-release cleanup --scheduled >/dev/null 2>&1) &
+          /data/local/router-releases/bin/router-release cleanup --scheduled >/dev/null 2>&1) </dev/null &
       fi
 
       # Protect only the router daemons from Android's low-memory killer.

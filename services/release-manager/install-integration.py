@@ -40,7 +40,9 @@ def main():
       fi ;;
   esac
 '''
-    if 'ISOLATED_RELEASE_MAINTENANCE' not in original:
+    if 'NATIVE_MONITOR_GUARD' in original:
+        pass  # Canonical native-shell monitor already gates maintenance/intent.
+    elif 'ISOLATED_RELEASE_MAINTENANCE' not in original:
         if original.count('  shift\n') != 1: raise RuntimeError('Unexpected healthd layout')
         original = original.replace('  shift\n', '  shift\n' + health_hook)
     else:
@@ -48,7 +50,7 @@ def main():
             '    rclone|qbittorrent|openlist|mihomo|cpa|cpa-usage-keeper|aria2|caddy|adguardhome|router-admin|samba|pairdrop|searxng|browser-mcp)\n')
     watchdog = STACK / 'services/cpa-usage-keeper-watchdog/run'
     watchdog_text = watchdog.read_text()
-    if 'ISOLATED_RELEASE_MAINTENANCE' not in watchdog_text:
+    if 'NATIVE_MONITOR_GUARD' not in watchdog_text and 'ISOLATED_RELEASE_MAINTENANCE' not in watchdog_text:
         hook = '''  # ISOLATED_RELEASE_MAINTENANCE
   if [ -f /data/local/router-releases/cpa-usage-keeper/pending.json ]; then
     FAILURES=0

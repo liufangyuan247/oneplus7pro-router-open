@@ -17,7 +17,7 @@ protection.
 | Mihomo Codex | `127.0.0.1:17891` | CPA-only Japanese proxy group |
 | OpenSSH | `0.0.0.0:8022` | Public-key-only administration |
 | Router Admin | `0.0.0.0:9090` | Authenticated All-in-One management UI |
-| healthd | none | Health probes and restart after 3 failures |
+| healthd | none | Health probes with maintenance, user-intent and restart safety checks |
 
 The qBittorrent peer port is separate from its WebUI and is expected to
 listen on network interfaces when torrenting is enabled.
@@ -33,6 +33,11 @@ listen on network interfaces when torrenting is enabled.
 - Toshiba HDD compatibility/monitor: `/data/adb/service.d/23-router-storage.sh`
 - Optional charge guard: `/data/adb/service.d/30-battery-guard.sh`
 - Root Tailscale helper: `/data/adb/service.d/25-tailscale-root.sh`
+
+The native monitor at `/data/adb/service.d/27-router-monitor.sh` supervises
+the monitoring infrastructure and records application readiness separately.
+See [monitoring and recovery boundaries](MONITORING.md) for coverage, freshness
+and the rules that prevent unsafe restarts.
 
 `termux-service-guard` enforces the Termux UID/GID and private modes on runit
 entrypoints, stack helpers and locally deployed binaries. It runs only at

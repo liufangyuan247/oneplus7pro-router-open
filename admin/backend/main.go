@@ -573,6 +573,7 @@ func main() {
 	mux.HandleFunc("/api/login", s.login)
 	mux.HandleFunc("/api/logout", s.auth(s.logout))
 	mux.HandleFunc("/api/snapshot", s.auth(s.snapshot))
+	mux.HandleFunc("/api/monitoring", s.auth(s.monitoring))
 	mux.HandleFunc("/api/clients/name", s.auth(s.clientNameAPI))
 	mux.HandleFunc("/api/clients/static-lease", s.auth(s.staticLeaseAPI))
 	mux.HandleFunc("/api/services/action", s.auth(s.serviceAction))
@@ -2797,6 +2798,7 @@ var (
 )
 
 var systemLogLabels = map[string]string{
+	"monitor":  "服务监控",
 	"events":   "异常事件",
 	"kernel":   "内核日志",
 	"storage":  "存储监控",
@@ -2854,7 +2856,7 @@ func (s *Server) systemLogs(w http.ResponseWriter, r *http.Request) {
 func (s *Server) readSystemLogs(source string, limit int) ([]SystemLogEntry, error) {
 	if source == "events" {
 		entries := []SystemLogEntry{}
-		for _, name := range []string{"kernel", "storage", "network", "aria2", "openlist", "rclone", "admin"} {
+		for _, name := range []string{"kernel", "storage", "network", "aria2", "openlist", "rclone", "admin", "monitor"} {
 			var part []SystemLogEntry
 			var err error
 			if name == "kernel" {
@@ -2909,6 +2911,12 @@ func (s *Server) readKernelEventLogs() ([]SystemLogEntry, error) {
 
 func (s *Server) readSystemLogText(source string) (string, error) {
 	switch source {
+	case "monitor":
+		out, err := s.execSu("/system/bin/tail -n 500 /data/adb/router-stack/monitor.log")
+		if err != nil && len(out) == 0 {
+			return "", nil
+		}
+		return string(out), nil
 	case "kernel":
 		out, err := s.execSu("/system/bin/dmesg -T")
 		return string(out), err
@@ -2982,6 +2990,14 @@ func redactSystemLog(message string) string {
 
 func systemLogLevel(message string) string {
 	lower := strings.ToLower(message)
+	if strings.Contains(lower, "monitor ") {
+		if strings.Contains(lower, "error_") {
+			return "error"
+		}
+		if strings.Contains(lower, "warning_") || strings.Contains(lower, "blocked_") {
+			return "warning"
+		}
+	}
 	if strings.Contains(lower, "driver failed to report") || strings.Contains(lower, "avc: denied") {
 		return "info"
 	}
