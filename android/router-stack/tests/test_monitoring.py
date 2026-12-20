@@ -143,6 +143,7 @@ class HealthMonitorTests(unittest.TestCase):
         source = source.replace('ROOT=/data/adb/router-stack', 'ROOT=' + str(core))
         source = source.replace('APP_HOME=/data/data/com.termux/files/home', 'APP_HOME=' + str(self.home))
         source = source.replace('/data/adb/router-network/', str(self.root / 'network') + '/')
+        source = source.replace('/data/adb/router-storage.conf', str(self.root / 'no-storage-config'))
         source = source.replace('next_runtime=0', 'next_runtime=2147483647').replace('next_audit=0', 'next_audit=2147483647')
         source = source.replace('started=$(date +%s)', 'started=0').replace('  sleep 30', '  break')
         script = core / 'monitor.sh'
@@ -177,6 +178,7 @@ class HealthMonitorTests(unittest.TestCase):
         source = source.replace('ROOT=/data/adb/router-stack', 'ROOT=' + str(core))
         source = source.replace('APP_HOME=/data/data/com.termux/files/home', 'APP_HOME=' + str(self.home))
         source = source.replace('/data/adb/router-network/', str(self.root / 'network') + '/')
+        source = source.replace('/data/adb/router-storage.conf', str(self.root / 'no-storage-config'))
         source = source.replace('/data/local/router-releases/bin/router-release-sandbox', str(core / 'probe'))
         source = source.replace('next_runtime=0', 'next_runtime=2147483647').replace('  sleep 30', '  sleep 1')
         probe = core / 'probe'

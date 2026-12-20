@@ -116,6 +116,24 @@ while :; do
     traffic_age=-1
     event traffic disabled
   fi
+  storage_age=-1
+  storage_state=disabled
+  if [ -f /data/adb/router-storage.conf ] && [ -x /data/adb/service.d/23-router-storage.sh ]; then
+    /system/bin/sh /data/adb/service.d/23-router-storage.sh
+    storage_age=$(age_of /data/adb/router-storage/storage.status)
+    storage_state=$(sed -n 's/^state=//p' /data/adb/router-storage/storage.status 2>/dev/null)
+    if [ "$storage_age" -gt 90 ]; then
+      storage_state=stale
+      event storage error_volume_monitor_stale
+    else
+      case "$storage_state" in
+        mounted) event storage ok ;;
+        absent|read_only|probe_timeout|device_path_missing) event storage "warning_volume_$storage_state" ;;
+        stale_busy|io_error|mount_failed|unexpected_source) event storage "error_volume_$storage_state" ;;
+        *) storage_state=unknown; event storage error_volume_unknown ;;
+      esac
+    fi
+  fi
   owner=$(stat -c '%u:%g' "$APP_HOME" 2>/dev/null || true)
   case "$owner" in ''|*[!0-9:]*) event storage warning_waiting_for_user_data; sleep 10; continue ;; esac
   mkdir -p "$OUT"
@@ -167,7 +185,7 @@ while :; do
       event "$probe_monitor" ok
     fi
   done
-  printf '{"sampledAt":%s,"keeperAge":%s,"trafficAge":%s,"healthdAge":%s,"keeperWatchdogAge":%s}\n' "$now" "$keeper_age" "$traffic_age" "$health_age" "$keeper_watchdog_age" > "$OUT/core.json.new"
+  printf '{"sampledAt":%s,"keeperAge":%s,"trafficAge":%s,"healthdAge":%s,"keeperWatchdogAge":%s,"storageAge":%s,"storageState":"%s"}\n' "$now" "$keeper_age" "$traffic_age" "$health_age" "$keeper_watchdog_age" "$storage_age" "$storage_state" > "$OUT/core.json.new"
   publish "$OUT/core.json"
   if [ "$now" -ge "$next_audit" ]; then
     next_audit=$((now + 120))
