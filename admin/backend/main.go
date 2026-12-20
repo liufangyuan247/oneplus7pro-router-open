@@ -112,6 +112,10 @@ type Server struct {
 	subscriptionMu                     sync.Mutex
 	autoUpdateFailures                 map[string]time.Time
 	clientPolicyMu                     sync.Mutex
+	clientDiscoveryMu                  sync.RWMutex
+	clientDiscovery                    map[string]discoveredClient
+	clientVendorPrefixes               map[string]string
+	clientBridgeMACs                   map[string]bool
 	sessions                           map[string]authSession
 	loginAttempts                      map[string]loginAttempt
 	lastCPU                            cpuCounters
@@ -317,6 +321,9 @@ type InterfaceInfo struct {
 }
 type ClientInfo struct {
 	IP, MAC, Hostname, Interface, State, Source string
+	ObservedMAC                                 string `json:",omitempty"`
+	NameSource                                  string `json:",omitempty"`
+	IdentityUncertain                           bool   `json:",omitempty"`
 	Expires                                     int64
 	StaticLease                                 bool
 	StaticIP                                    string
@@ -558,6 +565,7 @@ func main() {
 	s.initSpeedTest()
 	s.initServiceUpdates()
 	s.startSubscriptionAutoUpdater()
+	s.startClientDiscovery()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", s.health)
@@ -1999,6 +2007,10 @@ func (s *Server) staticLeaseAPI(w http.ResponseWriter, r *http.Request) {
 		hostname := strings.TrimSpace(payload.Hostname)
 		for _, client := range s.readClients() {
 			clientMAC, _ := normalizeClientMAC(client.MAC)
+			if clientMAC == mac && client.IdentityUncertain {
+				jsonOut(w, http.StatusConflict, map[string]string{"error": "仅识别到中继 MAC，尚不能为该终端设置固定地址"})
+				return
+			}
 			if client.IP == ip && clientMAC != mac {
 				jsonOut(w, http.StatusConflict, map[string]string{"error": "该 IP 已被其他客户端或静态租约占用"})
 				return
@@ -2110,6 +2122,10 @@ func (s *Server) clientNameAPI(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "设备名称不能为空、不能包含控制字符，且最长为 64 个字符"})
 		return
 	}
+	if r.Method == http.MethodPut && s.clientMACOnlyUncertain(mac) {
+		jsonOut(w, http.StatusConflict, map[string]string{"error": "该 MAC 属于中继，终端真实身份尚未识别，无法单独改名"})
+		return
+	}
 
 	s.clientPolicyMu.Lock()
 	defer s.clientPolicyMu.Unlock()
@@ -2199,6 +2215,7 @@ func (s *Server) readClients() []ClientInfo {
 			c.MAC = mac
 		}
 		c.Interface = f[5]
+		c.ObservedMAC = mac
 		if c.Hostname == "" {
 			c.Hostname = "未知设备"
 		}
@@ -2210,6 +2227,7 @@ func (s *Server) readClients() []ClientInfo {
 		c.State = "在线"
 		byIP[c.IP] = c
 	}
+	s.enrichClientIdentities(byIP, lanInterface, lanNet, time.Now())
 	applyStaticLeasesToClients(byIP, staticLeases, lanInterface)
 	applyClientNamesToClients(byIP, s.readClientNames())
 	trafficStats, trafficRates := s.getClientTrafficSnapshot()
@@ -2238,6 +2256,9 @@ func (s *Server) readClients() []ClientInfo {
 
 func applyClientNamesToClients(byIP map[string]ClientInfo, names map[string]string) {
 	for ip, client := range byIP {
+		if client.IdentityUncertain {
+			continue
+		}
 		mac, err := normalizeClientMAC(client.MAC)
 		if err != nil {
 			continue
@@ -2245,6 +2266,7 @@ func applyClientNamesToClients(byIP map[string]ClientInfo, names map[string]stri
 		if name, ok := names[mac]; ok && validClientDisplayName(name) {
 			client.Hostname = name
 			client.CustomName = true
+			client.NameSource = "自定义名称"
 			byIP[ip] = client
 		}
 	}
@@ -2262,10 +2284,12 @@ func applyStaticLeasesToClients(byIP map[string]ClientInfo, staticLeases map[str
 			client.StaticIP = lease.IP
 			if lease.Hostname != "" {
 				client.Hostname = lease.Hostname
+				client.NameSource = "静态 DHCP"
 			}
-			if client.Source == "邻居缓存" && observedMAC != "" && observedMAC != mac {
+			if (client.Source == "邻居缓存" || client.IdentityUncertain) && observedMAC != "" && observedMAC != mac {
 				client.MAC = mac
 				client.Source = "静态 DHCP + AP 桥接"
+				client.IdentityUncertain = false
 			}
 			byIP[lease.IP] = client
 			continue
