@@ -33,12 +33,18 @@ function prepare(args,meta) {
     key,scope,locale:'zh-CN',
     async open(state) {
       let requests=0,bytes=0;
+      state.missingResources=[];
       await state.context.route('**/*',async route=>{
         const req=route.request(),url=new URL(req.url()),headers=req.headers();
         const item=url.origin===origin && routes.find(r=>r.method===req.method() &&
           r.url===url.pathname+url.search && r.match.every(([k,v])=>headers[k]===v));
         if(++requests>512 || !item || (bytes+=item.body.length)>32*1024*1024) {
           state.denied++;
+          // Keep only the resource path. Never echo query strings or headers.
+          if(!item && url.origin===origin && state.missingResources.length<10) {
+            const path=url.pathname.slice(0,160);
+            if(!state.missingResources.includes(path))state.missingResources.push(path);
+          }
           return route.abort('blockedbyclient');
         }
         loaded.add(item.index);
@@ -46,7 +52,7 @@ function prepare(args,meta) {
       });
       await state.page.goto(target.href,{waitUntil:'domcontentloaded',timeout:10000});
     },
-    async details() {return {loadedResources:[...loaded]};}
+    async details(state) {return {loadedResources:[...loaded],missingResources:state.missingResources};}
   };
 }
 

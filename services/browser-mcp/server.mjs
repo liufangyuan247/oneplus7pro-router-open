@@ -29,7 +29,7 @@ async function dispatch(raw,controller,stdio=false) {
   const rpc=result=>({jsonrpc:'2.0',id,result});
   if(method==='initialize')return rpc({
     protocolVersion:versions.includes(params?.protocolVersion)?params.protocolVersion:versions[0],
-    capabilities:{tools:{}},serverInfo:{name:'browser-mcp',version:'1.1.0'}
+    capabilities:{tools:{}},serverInfo:{name:'browser-mcp',version:'1.1.1'}
   });
   if(method==='ping')return rpc({});
   if(method==='tools/list')return rpc({tools:tools()});
@@ -41,6 +41,8 @@ async function dispatch(raw,controller,stdio=false) {
   try {
     return rpc(await call(params.name,params.arguments??{},params._meta,controller.signal));
   } catch(e) {
+    if(e.diagnostic && !controller.signal.aborted)
+      return rpc({isError:true,content:[{type:'text',text:e.diagnostic.code}],structuredContent:e.diagnostic});
     const known=['INVALID_ARGUMENTS','BROWSER_BUSY','SESSION_UNAVAILABLE','INVALID_URL',
       'ORIGIN_DENIED','ADDRESS_DENIED','REQUEST_DENIED','NETWORK_LIMIT','FETCH_FAILED',
       'TLS_CERTIFICATE_ERROR','RESULT_LIMIT'];

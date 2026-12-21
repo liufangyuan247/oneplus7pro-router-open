@@ -81,10 +81,15 @@ async function operate(state,args) {
   const {page}=state;
   const app=args.frame?page.frameLocator('css='+args.frame).first():page;
   const css = s=>app.locator('css='+s).first();
+  state.phase='viewport';
   if (args.viewport) await page.setViewportSize(args.viewport);
+  state.phase='ready';
   if(args.ready) await css(args.ready).waitFor({state:'attached',timeout:12000});
+  state.phase='hide';
   if(args.hide) await css(args.hide).waitFor({state:'hidden',timeout:12000});
-  for (const step of args.steps||[]) {
+  for (const [index, step] of (args.steps||[]).entries()) {
+    state.phase='step';
+    state.step=index;
     if (step.action==='scroll') {
       guard(Number.isInteger(step.y));
       if(step.selector) await css(step.selector).hover();
@@ -112,6 +117,7 @@ async function operate(state,args) {
     }
   }
   await page.waitForTimeout(650);
+  state.phase='inspect';
   const info=await css(args.inspect||'body').evaluate(async element=>{
     await document.fonts.ready;
     const style = getComputedStyle(element);
@@ -141,6 +147,7 @@ async function operate(state,args) {
   if (Buffer.byteLength(text)>80000) throw Error('RESULT_LIMIT');
   const content=[{type:'text',text}];
   if(args.screenshot!==false) {
+    state.phase='capture';
     const image = await capture(page,app,args);
     if (image.length>2600000) throw Error('RESULT_LIMIT');
     content.push({type:'image',mimeType:'image/png',data:image.toString('base64')});
@@ -206,6 +213,22 @@ export async function call(name,args,meta,signal) {
     else await stop();
     return result;
   } catch(error) {
+    if (error.name==='TimeoutError' && active && !signal.aborted) {
+      const phase=active.phase || 'open';
+      let code={ready:'PAGE_NOT_READY',hide:'PAGE_NOT_READY',step:'ACTION_TIMEOUT',
+        inspect:'INSPECTION_TIMEOUT',capture:'CAPTURE_TIMEOUT'}[phase] || 'BROWSER_TIMEOUT';
+      try {
+        const frame=args.frame && active.page.locator('css='+args.frame).first();
+        if(frame && !await frame.count()) code='FRAME_NOT_FOUND';
+        else if(['inspect','step'].includes(phase)) {
+          const target=phase==='inspect' ? args.inspect||'body' : args.steps[active.step].selector;
+          const context=frame ? frame.contentFrame() : active.page;
+          if(target && !await context.locator('css='+target).count()) code='ELEMENT_NOT_FOUND';
+        }
+      } catch { /* The context may already have closed. */ }
+      error.diagnostic={code,phase,blockedRequests:active.denied,
+        ...(phase==='step'?{step:active.step}:{}),missingResources:active.missingResources||[]};
+    }
     await stop();
     throw error;
   } finally {
