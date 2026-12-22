@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "services": {
+    "cpa": {"scheme": "https", "port": 18317, "path": "/management.html", "upstream": 8317},
+    "cpa-usage-keeper": {"scheme": "https", "port": 18320, "upstream": 8320},
+    "openlist": {"scheme": "https", "port": 15244, "upstream": 5244},
+    "qbittorrent": {"scheme": "https", "port": 18080, "upstream": 8080},
+    "pairdrop": {"scheme": "https", "port": 13000, "upstream": 3000},
+    "adguardhome": {"scheme": "https", "port": 13001, "upstream": 3001},
+    "searxng": {"scheme": "https", "port": 18888, "upstream": 8888},
+    "rclone": {"scheme": "https", "port": 15573, "path": "/#/dashboard", "copy": 5573},
+    "caddy": {"scheme": "https", "port": 16880, "copy": 6880},
+    "aria2": {"scheme": "https", "port": 16880},
+    "router-admin": {"scheme": "https", "port": 9443},
+    "studioos": {"scheme": "https", "port": 8443},
+    "mihomo": {"scheme": "https", "port": 9443, "path": "/mihomo-dashboard/"}
+  }
+}

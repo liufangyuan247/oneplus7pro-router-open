@@ -107,6 +107,7 @@ type authSession struct {
 type Server struct {
 	home, prefix, stack, data, webRoot string
 	password                           string
+	serviceWeb                         map[string]serviceWebTarget
 	started                            time.Time
 	mu                                 sync.Mutex
 	subscriptionMu                     sync.Mutex
@@ -342,6 +343,7 @@ type ServiceInfo struct {
 	Name, Label, State   string
 	PID, UptimeSec, Port int
 	WebURL               string `json:"webUrl"`
+	SecureWebURL         string `json:"secureWebUrl,omitempty"`
 	MCPReady             *bool  `json:"mcpReady,omitempty"`
 	CurrentVersion       string `json:"currentVersion,omitempty"`
 	BaseVersion          string `json:"baseVersion,omitempty"`
@@ -554,6 +556,9 @@ func main() {
 		log.Fatal(err)
 	}
 	s.password = password
+	if err := s.loadServiceWeb(); err != nil {
+		log.Printf("Service web entry configuration rejected: %v", err)
+	}
 	if created {
 		log.Printf("Administrator password created at %s", filepath.Join(s.data, "admin", "password"))
 	}
@@ -2469,7 +2474,9 @@ func (s *Server) readServices() []ServiceInfo {
 		if meta.Port > 0 {
 			web = fmt.Sprintf(":%d", meta.Port)
 		}
-		out = append(out, ServiceInfo{Name: name, Label: meta.Label, State: state, PID: pid, UptimeSec: up, Port: meta.Port, WebURL: web})
+		info := ServiceInfo{Name: name, Label: meta.Label, State: state, PID: pid, UptimeSec: up, Port: meta.Port, WebURL: web}
+		s.serviceWebEntry(&info)
+		out = append(out, info)
 	}
 	out = append(out, s.readTailscaleService())
 	s.enrichServiceUpdates(out)

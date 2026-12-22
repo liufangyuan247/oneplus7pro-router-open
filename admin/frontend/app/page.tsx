@@ -13,6 +13,7 @@ import { BrowserScreenControl } from "./web-screen";
 import { SubscriptionRelay } from "./subscription-relay";
 import { PairdropSettings } from "./pairdrop-settings";
 import { TailscaleUpgrade } from "./tailscale-upgrade";
+import { serviceWebURL } from "../lib/service-web";
 import {
   isTab,
   ModuleContextBar,
@@ -147,6 +148,7 @@ type Snapshot = {
     UptimeSec: number;
     Port: number;
     webUrl: string;
+    secureWebUrl?: string;
     mcpReady?: boolean;
     currentVersion?: string;
     baseVersion?: string;
@@ -5550,21 +5552,15 @@ function Services({
   };
 
   const open = (service: Snapshot["services"][number]) => {
-    if (!service.webUrl) {
+    if (!service.webUrl && !service.secureWebUrl) {
       setNotice("该服务没有网页管理入口");
       return;
     }
-    let path = "";
-    if (service.Name === "cpa") {
-      path = "/management.html";
-    } else if (service.Name === "rclone") {
-      path = "/#/dashboard";
+    try {
+      window.open(serviceWebURL(service, location.hostname), "_blank", "noopener");
+    } catch {
+      setNotice("服务入口地址无效，请检查服务配置");
     }
-    window.open(
-      `http://${location.hostname}${service.webUrl}${path}`,
-      "_blank",
-      "noopener",
-    );
   };
 
   const directUpgradeCount = data.services.filter(

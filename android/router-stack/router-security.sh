@@ -49,6 +49,8 @@ $KMS_RULES
 -A OP7_SECURITY -i tailscale0 -p tcp -m multiport --dports 53,445,3000,3001,5244,5573,6880,8000,8022,8080,8317,8320,8888,9090 -j RETURN
 # Keep each multiport match below the kernel's 15-port limit.
 -A OP7_SECURITY -i tailscale0 -p tcp -m multiport --dports 8443,9443 -j RETURN
+# Additive browser HTTPS ports; existing HTTP/API access remains available.
+-A OP7_SECURITY -i tailscale0 -p tcp -m multiport --dports 13000,13001,15244,15573,16880,18080,18317,18320,18888 -j RETURN
 -A OP7_SECURITY -i tailscale0 -p udp --dport 53 -j RETURN
 -A OP7_SECURITY -p $icmp -j RETURN
 -A OP7_SECURITY -i tailscale0 -j DROP
