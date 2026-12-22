@@ -58,6 +58,9 @@ admin/frontend/.next/
 admin/frontend/out/
 admin/frontend/dist/
 coverage/
+**/health.db
+**/health.db-wal
+**/health.db-shm
 
 # Runtime and editor output
 *.log
@@ -72,3 +75,4 @@ Thumbs.db
 .idea/
 .vscode/
 __pycache__/
+services/router-monitor/target/

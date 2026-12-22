@@ -33,6 +33,10 @@ ADMIN_INTERFACES=/data/data/com.termux/files/home/router-data/admin/active-inter
 LOG_MAX_BYTES="${ROUTER_LOG_MAX_BYTES:-1048576}"
 LOG_KEEP_BYTES="${ROUTER_LOG_KEEP_BYTES:-262144}"
 LOG_MAINTENANCE_LOOPS="${ROUTER_LOG_MAINTENANCE_LOOPS:-720}"
+NATIVE_MONITOR="${ROUTER_NETWORK_NATIVE_MONITOR:-$BASE/native/current/router-monitor}"
+NATIVE_MONITOR_ACTIVE=0
+NATIVE_MONITOR_PID=''
+NATIVE_MONITOR_RETRY_AFTER=0
 
 PREFIX=/data/data/com.termux/files/usr
 IP="$PREFIX/bin/ip"
@@ -326,6 +330,7 @@ manager_process_matches() {
 }
 
 release_manager_lock() {
+  native_monitor_stop
   if [ "$(read_line "$PIDFILE" 2>/dev/null || true)" = "$$" ]; then
     rm -f "$PIDFILE"
   fi
@@ -333,6 +338,65 @@ release_manager_lock() {
     rm -f "$MANAGER_LOCK/pid"
     rmdir "$MANAGER_LOCK" 2>/dev/null || true
   fi
+}
+
+# One persistent read-only coprocess performs steady-state checks directly.
+# The existing manager remains the sole repair writer and owns the same lock.
+# EOF, protocol errors and missing binaries retain the original safety loop.
+native_monitor_stop() {
+  [ -n "$NATIVE_MONITOR_PID" ] || return 0
+  monitor_cmd="$(read_process_cmdline "$NATIVE_MONITOR_PID" || true)"
+  case "$monitor_cmd" in
+    "$NATIVE_MONITOR watch --parent $$ --base $BASE"*)
+      kill -TERM "$NATIVE_MONITOR_PID" 2>/dev/null || true
+      # A stopped/wedged read-only helper must not wedge the repair manager.
+      sleep 0.1
+      monitor_cmd="$(read_process_cmdline "$NATIVE_MONITOR_PID" || true)"
+      case "$monitor_cmd" in
+        "$NATIVE_MONITOR watch --parent $$ --base $BASE"*) kill -KILL "$NATIVE_MONITOR_PID" 2>/dev/null || true ;;
+      esac
+      ;;
+  esac
+  NATIVE_MONITOR_PID=''
+  NATIVE_MONITOR_ACTIVE=0
+}
+
+native_monitor_start() {
+  [ -x "$NATIVE_MONITOR" ] || return 1
+  "$NATIVE_MONITOR" watch --parent "$$" --base "$BASE" |&
+  NATIVE_MONITOR_PID=$!
+  monitor_reply=''
+  if IFS= read -r -t 4 -p monitor_reply && [ "$monitor_reply" = 'READY 1' ]; then
+    NATIVE_MONITOR_ACTIVE=1
+    log 'native read-only monitor active; repairs remain owned by network manager'
+    return 0
+  fi
+  native_monitor_stop
+  log 'native monitor preflight failed; retaining legacy safety polling'
+  return 1
+}
+
+native_monitor_wait() {
+  if print -p -- ARM && IFS= read -r -t 8 -p monitor_reply && [ "$monitor_reply" = 'ARMED 1' ]; then
+    while IFS= read -r -t 7 -p monitor_reply; do
+      case "$monitor_reply" in
+        'HEARTBEAT 1') continue ;;
+        'EVENT configuration'|'EVENT link'|'EVENT process'|'EVENT route'|'EVENT firewall'|'EVENT proxy-mode'|'EVENT not-ready'|'EVENT safety-audit')
+          # A state event requests the complete existing repair pass immediately,
+          # rather than six old polling iterations before a changed route heals.
+          reconcile_counter=6
+          return 0
+          ;;
+        *) break ;;
+      esac
+    done
+  fi
+  native_monitor_stop
+  IFS=' ' read -r monitor_uptime _ < /proc/uptime
+  NATIVE_MONITOR_RETRY_AFTER=$((${monitor_uptime%%.*} + 60))
+  reconcile_counter=6
+  log 'native monitor unavailable; legacy safety polling resumed'
+  return 1
 }
 
 acquire_manager_lock() {
@@ -1867,17 +1931,25 @@ daemon() {
     stop_dnsmasq
     log "restarting dnsmasq for current DNS/static-hosts schema"
   fi
-  maintenance_loops=0
+  maintenance_next=0
   reconcile_counter=0
   while :; do
     if [ "$(read_line "$MANAGER_LOCK/pid" 2>/dev/null || true)" != "$$" ]; then
       log "manager lock ownership lost; exiting"
       exit 0
     fi
-    maintenance_loops=$((maintenance_loops + 1))
-    if [ "$maintenance_loops" -ge "$LOG_MAINTENANCE_LOOPS" ]; then
+    IFS=' ' read -r maintenance_uptime _ < /proc/uptime
+    maintenance_now=${maintenance_uptime%%.*}
+    if [ "$NATIVE_MONITOR_ACTIVE" != 1 ] && [ "$maintenance_now" -ge "$NATIVE_MONITOR_RETRY_AFTER" ]; then
+      if native_monitor_start; then
+        reconcile_counter=6
+      else
+        NATIVE_MONITOR_RETRY_AFTER=$((maintenance_now + 60))
+      fi
+    fi
+    if [ "$maintenance_now" -ge "$maintenance_next" ]; then
       trim_runtime_logs
-      maintenance_loops=0
+      maintenance_next=$((maintenance_now + LOG_MAINTENANCE_LOOPS * 5))
     fi
     if [ ! -f "$ARMED" ]; then
       sleep 5
@@ -2000,7 +2072,11 @@ daemon() {
       ensure_dnsmasq "$lan" direct
       printf '%s\n' direct > "$DATA_PLANE_STATE"
     fi
-    sleep 5
+    if [ "$NATIVE_MONITOR_ACTIVE" = 1 ] && [ -f "$ACTIVE" ]; then
+      native_monitor_wait || true
+    else
+      sleep 5
+    fi
   done
 }
 
