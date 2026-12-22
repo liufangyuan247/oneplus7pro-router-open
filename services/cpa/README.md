@@ -8,9 +8,9 @@ used by Pion.
 
 ## Phone paths
 
-- Binary: `/data/data/com.termux/files/usr/bin/cli-proxy-api`
+- Binary: `/data/local/router-releases/cpa/current/bin/cli-proxy-api`
 - Persistent configuration: `~/router-data/cpa/config.yaml`
-- Build metadata: `~/router-data/cpa/build-info.json` (custom and upstream base versions)
+- Build metadata: `buildInfo` in the active release's `manifest.json`
 - OAuth/account files: `~/router-data/cpa/auth`
 - Client API key: `~/router-data/cpa/api-key`
 - Management key: `~/router-data/cpa/management-key`
@@ -29,7 +29,22 @@ Tailscale interfaces, then drops new input arriving from PPPoE/WAN. CPA is also
 covered by runit restart, the health monitor and the Magisk low-memory
 protection loop.
 
-## Local source and installers
+## Isolated upgrades
+
+The current build is `v8.1.36-op7.4` from upstream commit
+`49290bdec9e0eb8fb5b0f7c37300e1de2c404daa`. Android ARM64 SHA-256 is
+`12e4e5d2db3320c5677d00cab7e9d5fcb8a707af7b0862e257eb3a1e4ad30039`.
+It keeps the Android anet replacement and longest-prefix routing. Upstream
+handles refresh-journal durability with syncfs. The official management page
+is `v1.29.9` (SHA-256 `63930daf9177d0796772922d5192db6db75cada7b6415b529a4a21c0fb5e675a`).
+
+Stage `binary` and `manifest.json` under `~/.stage/service-release-import/cpa/`.
+Use `/data/local/router-releases/bin/router-release` for check-import, approve-state
+after the isolated old/new/old round trip, and promote. Confirm the running
+executable and live API before releasing Keeper. The legacy installers below
+are historical references only.
+
+## Local source and historical installers
 
 - `source/`: pinned upstream source checkout
 - `source/third_party/anet-android/`: Android build compatibility module
@@ -52,30 +67,27 @@ protection loop.
 - `configure-antigravity-model-aliases.sh`: idempotently maps the Antigravity
   client model `gemini-3.8-flash` to CPA's provider model
   `gemini-3.8-flash-high`, then verifies the original client model name with a
-  real streaming request and rolls back on failure. Re-run this verification
-  whenever the pinned upstream CPA version changes.
+  real streaming request and rolls back on failure.
 - `sync-model-aliases.py`: previews or batch-adds unambiguous Gemini and Claude aliases
   through CPA's official management API. This replaces the older one-model
   helper for routine alias maintenance; see [automatic aliases](MODEL-ALIASES.md).
 - `patches/0001-antigravity-longest-model-prefix.patch`: resolves unknown Gemini
   and Claude request names using configured wildcard aliases, then the longest
-  registered Antigravity prefix, after exact routing. Regression-tested by the Android
-  builder on each upgrade; see [matching rules](MODEL-ALIASES.md).
+  registered Antigravity prefix, after exact routing. See [matching rules](MODEL-ALIASES.md).
 - `patches/0002-codex-refresh-journal-sandbox.patch`: synchronizes new Codex
   refresh-journal directories through their existing ancestor, preserving durable
   claims and receipts without opening unrelated Android sandbox parents such as
-  `/data/data`. The Windows builder applies and records both source patches.
+  `/data/data`. This fallback is only needed for older releases.
 
 Re-running `install-cpa.sh` preserves an existing `config.yaml`, account files
 and keys. It only replaces the executable and regenerates credentials when
 they are absent or match the rejected weak bootstrap value.
 
-The current verified Android build is `v8.1.23-op7.3`, based on upstream
+The previous December 13 Android build was `v8.1.23-op7.3`, based on upstream
 `v8.1.23` (`60c4f9a7395c20c140d244740a766158137efbae`). Its public build
 manifest is `build-info.v8.1.23-op7.3.json`; local changes are the Android `anet`
 replacement, model-prefix routing and refresh-journal sandbox patches documented
-above. The deployed official
-Management Center page is `v1.29.6`, SHA256
+above. The official Management Center page at that time was `v1.29.6`, SHA256
 `d3fdd62f5d33c3fd78fd0d40d14661671789381e67be424bb6280f6b1cc9521f`.
 The model-prefix update was tested on an isolated listener before deployment,
 including exact/wildcard/fallback precedence and complete native Gemini streams.

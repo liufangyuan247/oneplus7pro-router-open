@@ -1,34 +1,30 @@
 # CPA Usage Keeper Android build
 
-- Upstream tag: `v2.2.2`
-- Upstream commit: `b835dc560e3229ae7718e45231f6a900cbb30e15`
+- Upstream tag: `v2.2.3`
+- Upstream commit: `fc2ebd7830c274bc030982461f1b43b8202353c7`
 - Target: Android ARM64 (`android/arm64`, API 24+)
 - Build: Go 1.26.11/CGO, Android NDK r27c (API 24), cross-compiled on Windows;
   official frontend embedded in the binary
-- Binary: `build/cpa-usage-keeper-v2.2.2-android`
-- Build manifest: `cpa-usage-keeper.build.json` beside the binary; stage it as
-  `~/.stage/cpa-usage-keeper-v2.2.2-android.build.json`
-- SHA-256: `f0d37e467de882040b9bdc6f863f20964fbe0b1a2af7be5fb1029c39d6ce15a8`
+- Binary: `/data/local/router-releases/cpa-usage-keeper/current/bin/cpa-usage-keeper`
+- Build manifest: `build-info.v2.2.3-android.json`
+- SHA-256: `bd121a1f558d0aef5493593542cdb6fbdcb01e42063111c4839748018c457121`
 - Phone service: `~/router-stack/services/cpa-usage-keeper`
 - Persistent data: `~/router-data/cpa-usage-keeper`
-- Web address: `http://192.168.2.1:8320`
+- Web address: `https://192.168.2.1:18320` (HTTP remains available on port 8320)
 
-The installer verifies the checksum, version and CPA v8.0.12+ compatibility
-before replacing files. Stage `backup-database.py` alongside the installer.
-For upgrades, the installer preserves the existing environment and run scripts,
-pauses healthd, CPA and the Keeper watchdog, stops Keeper, and creates a
-standalone SQLite backup verified with `PRAGMA integrity_check` and SHA-256.
-It waits for `/readyz` and the embedded HTML page before resuming services.
-Migration can take several minutes; `/healthz` alone does not indicate readiness.
-Failures restore both the old binary and the pre-upgrade database while retaining
-the failed v2 database for diagnosis. Never open a migrated v2 database with v1.
-The installed manifest is stored at `~/router-data/cpa-usage-keeper/build-info.json`.
+Build the official frontend before compiling the Android executable. Stage
+`binary` and `manifest.json` in `~/.stage/service-release-import/cpa-usage-keeper/`.
+Use `/data/local/router-releases/bin/router-release` for check-import,
+approve-state after an isolated database round trip, and promote. The active
+release manifest contains the build metadata. Keep CPA running.
 
-Before staging the Android source archive, run `prepare-android-source.ps1`
-against a clean checkout of the recorded upstream commit. It builds the Vite
-frontend and packages the resulting `web/dist` with the Go source. The Android
-build refuses archives without `web/dist/index.html`, and installation verifies
-both `/healthz` and the embedded dashboard page.
+On 2026-12-22 the isolated v2.2.2 → v2.2.3 → v2.2.2 round trip preserved
+the usage records and settings. The new version added session indexes, plugin
+identification and two plan fields. Wait for `/readyz` on every launch because
+`/healthz` responds during index creation. The deployed JS and CSS matched
+the embedded build.
+
+## Historical deployments
 
 Deployment on 2026-10-19 migrated all 616,503 existing usage events without
 missing IDs; authenticated overview, pricing, CPA subscription and the embedded

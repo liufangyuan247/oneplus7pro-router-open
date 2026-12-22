@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "service": "cpa-usage-keeper",
+  "product": "CPA Usage Keeper",
+  "customVersion": "v2.2.3-android",
+  "upstreamVersion": "v2.2.3",
+  "upstreamCommit": "fc2ebd7830c274bc030982461f1b43b8202353c7",
+  "upstreamRepository": "Willxup/cpa-usage-keeper",
+  "platform": "android/arm64",
+  "variant": "op7-android",
+  "sha256": "bd121a1f558d0aef5493593542cdb6fbdcb01e42063111c4839748018c457121",
+  "stateCompatibility": "bidirectional",
+  "patches": [],
+  "webAssets": {
+    "index.html": "a95932db953326a97ff8d84cfcde4425118106acaa69299ce9d3eabda7b43341",
+    "third-party-notices.txt": "2664a6ba9ef9e396010332e53bf2f590706abaf4a885bfb3537a2c7401d3354d",
+    "assets/antigravity-CovsS4kL.svg": "c4d3f7ae9100ec81881843b15556c68588fae79b96ea81fe277fca5459d9d03c",
+    "assets/cdpa-BADMWRUh.svg": "f172a727889d799a7270a320483c357ad03c0f4da17b548094a89981e35acf92",
+    "assets/index-DNR2Fx8v.css": "aa296446600c8adb7688e44ce5473e0dd23846dadb7e9e26430163bea6c415dd",
+    "assets/index-hck7l2BO.js": "0bcbbd949ca9b97f9f1cb83b0a84437000b38bf2c3fb81cc8395dff69648dbf7",
+    "assets/qoder-color-Dy7h8E12.svg": "15098a8151d3cb95225664e965189ce736bef438a1b288e01a29d8e8027de6e4"
+  },
+  "nodeVersion": "v24.24.0",
+  "buildDate": "2026-12-22T15:26:00.484115+00:00"
+}

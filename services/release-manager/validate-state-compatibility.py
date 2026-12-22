@@ -1011,11 +1011,13 @@ def run_validation(service, candidate, expected_version, keep=False, max_seconds
             process = IsolatedProcess(rootfs, application_args(service, slot, port), log, uid, environment).start()
             success, opened_state, last_failure = False, False, 'No readiness response'
             try:
-                for _ in range(60):
+                # Keeper serves /healthz before database migrations have completed.
+                # Closing it then can cancel index creation on the private copy.
+                for _ in range(480 if service == 'cpa-usage-keeper' else 60):
                     if process.process.poll() is not None: break
                     evidence = process.isolation_evidence()
                     try:
-                        endpoint = '/ping' if service == 'openlist' else '/healthz' if service == 'cpa-usage-keeper' else '/api/v2/app/version' if service == 'qbittorrent' else '/'
+                        endpoint = '/ping' if service == 'openlist' else '/readyz' if service == 'cpa-usage-keeper' else '/api/v2/app/version' if service == 'qbittorrent' else '/'
                         status, _ = process.get(endpoint, port)
                         if status == 200:
                             if service == 'cpa':
