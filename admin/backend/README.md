@@ -17,6 +17,13 @@ Interface throughput is sampled once per second by the backend and reported as
 a five-second sliding average, so multiple dashboard clients cannot disturb the
 measurement window or amplify short proxy and storage-buffer bursts.
 
+The **硬件健康** page adds UFS wear ranges, power/thermal trends and bounded
+incident history within the same Go process. It reuses the five-second sampler,
+uses a private pure-Go SQLite store and cannot change hardware or services.
+See [hardware health](HARDWARE-HEALTH.md) for configuration, retention, resource
+measurements, validation, limitations and recovery. Deployment uses a protected
+Router Admin release, with the previous executable and frontend retained.
+
 The **日志** page is a read-only OpenWrt-style diagnostic viewer. It combines
 kernel, removable-storage, network, aria2, OpenList and Router Admin logs, marks
 I/O errors and USB disconnects by severity, supports source/level/search filters

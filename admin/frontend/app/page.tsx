@@ -11,6 +11,7 @@ import {
 } from "react";
 import { BrowserScreenControl } from "./web-screen";
 import { SubscriptionRelay } from "./subscription-relay";
+import { HardwareHealth, HardwareOverview } from "./hardware-health";
 import { PairdropSettings } from "./pairdrop-settings";
 import { TailscaleUpgrade } from "./tailscale-upgrade";
 import { serviceWebURL } from "../lib/service-web";
@@ -1035,8 +1036,10 @@ export default function Home() {
           external={external}
           setActive={(tab) => navigate(tab)}
           onRemote={openRemote}
+          isDemo={auth === "demo"}
         />
       )}
+      {active === "hardware" && <HardwareHealth demo={auth === "demo"} section={activeSection || "summary"} />}
       {active === "network" && activeSection && (
         <Network
           data={data}
@@ -1277,7 +1280,9 @@ function Overview({
   external,
   setActive,
   onRemote,
+  isDemo,
 }: {
+  isDemo: boolean;
   data: Snapshot;
   history: HistoryPoint[];
   health: number;
@@ -1380,7 +1385,7 @@ function Overview({
         </article>
         <article className="quick-card">
           <div>
-            <span className="quick-label">整机健康度</span>
+            <span className="quick-label">运行状态</span>
             <strong className="health-score">{health}</strong>
             <small>/ 100</small>
           </div>
@@ -1397,6 +1402,7 @@ function Overview({
           </p>
         </article>
       </div>
+      <HardwareOverview demo={isDemo} onOpen={()=>setActive("hardware")} />
       <section className="metrics-grid">
         {metrics.map((m) => (
           <article className="metric-card" key={m.label}>
@@ -1845,6 +1851,8 @@ function Network({
 
   useEffect(() => {
     if (data.networkDraft) {
+      // Synchronize only the initial empty form with the first device snapshot.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDraft((prev) => {
         if (!prev.WANInterface && !prev.PPPoEUser) {
           return data.networkDraft;
@@ -1883,8 +1891,8 @@ function Network({
         onNotice("网络与宽带参数已成功保存并同步至系统底层配置");
       }
       return true;
-    } catch (e: any) {
-      onNotice(`保存请求异常: ${e?.message || e}`);
+    } catch (e: unknown) {
+      onNotice(`保存请求异常: ${e instanceof Error ? e.message : String(e)}`);
       return false;
     } finally {
       setSaving(false);
@@ -1908,8 +1916,8 @@ function Network({
       } else {
         onNotice(b.error || "重新拨号执行失败");
       }
-    } catch (e: any) {
-      onNotice(`重拨请求异常: ${e?.message || e}`);
+    } catch (e: unknown) {
+      onNotice(`重拨请求异常: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setReconnecting(false);
       setConfirmReconnect(false);
@@ -3834,7 +3842,7 @@ function MihomoManager({
     [],
   );
 
-  const startSpeedTest = async (mode: "quick" | "deep", allowBusyNetwork = true) => {
+  const startSpeedTest = async (mode: "quick" | "deep") => {
     setSpeedTestBusy(mode);
     setSpeedTestError(null);
     setSpeedTestSuccessMsg(null);

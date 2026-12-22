@@ -4,6 +4,7 @@ import { ReactNode, useEffect } from "react";
 
 export type Tab =
   | "overview"
+  | "hardware"
   | "network"
   | "clients"
   | "services"
@@ -16,6 +17,9 @@ export type Tab =
 export type RemoteMode = "terminal" | "screen";
 
 export type SectionId =
+  | "summary"
+  | "trends"
+  | "events"
   | "status"
   | "config"
   | "traffic"
@@ -35,6 +39,7 @@ export type SectionId =
 
 export const navItems: { id: Tab; label: string; icon: string }[] = [
   { id: "overview", label: "总览", icon: "OV" },
+  { id: "hardware", label: "硬件健康", icon: "HW" },
   { id: "network", label: "网络", icon: "NET" },
   { id: "clients", label: "客户端", icon: "LAN" },
   { id: "services", label: "服务", icon: "SVC" },
@@ -48,6 +53,11 @@ export const navItems: { id: Tab; label: string; icon: string }[] = [
 export const secondaryNavItems: Partial<
   Record<Tab, { id: SectionId; label: string }[]>
 > = {
+  hardware: [
+    { id: "summary", label: "健康概览" },
+    { id: "trends", label: "长期趋势" },
+    { id: "events", label: "故障回溯" },
+  ],
   network: [
     { id: "status", label: "运行状态" },
     { id: "config", label: "接口配置" },

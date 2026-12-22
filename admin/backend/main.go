@@ -165,6 +165,7 @@ type Server struct {
 	metricsMu                          sync.RWMutex
 	metricHistory                      []MetricHistoryPoint
 	metricLastCPU                      cpuCounters
+	hardware                           *hardwareMonitor
 }
 
 const (
@@ -286,6 +287,8 @@ type CPUCoreInfo struct {
 	Governor   string  `json:"governor"`
 }
 type MemoryInfo struct {
+	Valid                                                                     bool `json:"-"`
+	SwapValid                                                                 bool `json:"-"`
 	Total, Available, Used, Cached, Buffers, Reclaimable, SwapTotal, SwapUsed uint64
 }
 type PowerInfo struct {
@@ -312,6 +315,7 @@ type PowerInfo struct {
 type ThermalInfo struct {
 	Name, Type string
 	Temp       float64
+	Raw        float64 `json:"-"`
 }
 type InterfaceInfo struct {
 	Name, MAC, State, Carrier, Role string
@@ -565,6 +569,8 @@ func main() {
 	if err := s.discardLegacySessions(); err != nil {
 		log.Fatal(err)
 	}
+	s.startHardwareMonitor()
+	s.hardwareShutdownOnSignal()
 	s.startNetworkSampler()
 	s.startMetricSampler()
 	s.initSpeedTest()
@@ -579,6 +585,10 @@ func main() {
 	mux.HandleFunc("/api/logout", s.auth(s.logout))
 	mux.HandleFunc("/api/snapshot", s.auth(s.snapshot))
 	mux.HandleFunc("/api/monitoring", s.auth(s.monitoring))
+	mux.HandleFunc("/api/hardware/summary", s.auth(s.hardwareSummary))
+	mux.HandleFunc("/api/hardware/history", s.auth(s.hardwareHistory))
+	mux.HandleFunc("/api/hardware/events", s.auth(s.hardwareEvents))
+	mux.HandleFunc("/api/hardware/events/", s.auth(s.hardwareEvent))
 	mux.HandleFunc("/api/clients/name", s.auth(s.clientNameAPI))
 	mux.HandleFunc("/api/clients/static-lease", s.auth(s.staticLeaseAPI))
 	mux.HandleFunc("/api/services/action", s.auth(s.serviceAction))
@@ -1446,17 +1456,20 @@ func readAllCPUCounters() (cpuCounters, map[int]cpuCounters) {
 
 func readMemory() MemoryInfo {
 	vals := map[string]uint64{}
+	valid := map[string]bool{}
 	sc := bufio.NewScanner(strings.NewReader(readText("/proc/meminfo")))
 	for sc.Scan() {
 		p := strings.Fields(sc.Text())
 		if len(p) >= 2 {
-			v, _ := strconv.ParseUint(p[1], 10, 64)
-			vals[strings.TrimSuffix(p[0], ":")] = v * 1024
+			v, err := strconv.ParseUint(p[1], 10, 64)
+			name := strings.TrimSuffix(p[0], ":")
+			valid[name] = err == nil
+			vals[name] = v * 1024
 		}
 	}
 	used := vals["MemTotal"] - vals["MemAvailable"]
 	swapUsed := vals["SwapTotal"] - vals["SwapFree"]
-	return MemoryInfo{Total: vals["MemTotal"], Available: vals["MemAvailable"], Used: used, Cached: vals["Cached"], Buffers: vals["Buffers"], Reclaimable: vals["SReclaimable"], SwapTotal: vals["SwapTotal"], SwapUsed: swapUsed}
+	return MemoryInfo{Valid: valid["MemTotal"] && valid["MemAvailable"] && vals["MemAvailable"] <= vals["MemTotal"], SwapValid: valid["SwapTotal"] && valid["SwapFree"] && vals["SwapFree"] <= vals["SwapTotal"], Total: vals["MemTotal"], Available: vals["MemAvailable"], Used: used, Cached: vals["Cached"], Buffers: vals["Buffers"], Reclaimable: vals["SReclaimable"], SwapTotal: vals["SwapTotal"], SwapUsed: swapUsed}
 }
 
 func powerSupplyVoltage(raw int) float64 {
@@ -1474,21 +1487,24 @@ func powerSupplyVoltage(raw int) float64 {
 	return float64(raw) / 1e6
 }
 
-func (s *Server) readPower() PowerInfo {
+func (s *Server) readPower() PowerInfo { return s.readPowerObserved(nil) }
+
+func (s *Server) readPowerObserved(observed *hardwarePoint) PowerInfo {
+	read := func(path string) int { return capturePowerInt(observed, path) }
 	b := "/sys/class/power_supply/battery"
 	bms := "/sys/class/power_supply/bms"
 	u := "/sys/class/power_supply/usb"
-	voltage := powerSupplyVoltage(readInt(b + "/voltage_now"))
-	current := float64(readInt(b+"/current_now")) / 1e6
-	averageCurrent := float64(readInt(bms+"/current_avg")) / 1e6
-	chargeCounter := readInt64(b + "/charge_counter")
+	voltage := powerSupplyVoltage(read(b + "/voltage_now"))
+	current := float64(read(b+"/current_now")) / 1e6
+	averageCurrent := float64(read(bms+"/current_avg")) / 1e6
+	chargeCounter := int64(read(b + "/charge_counter"))
 	if chargeCounter == 0 {
-		chargeCounter = readInt64(bms + "/charge_counter")
+		chargeCounter = int64(read(bms + "/charge_counter"))
 	}
-	usbPresent := readInt(u+"/present") == 1
-	usbOnline := readInt(u+"/online") == 1
-	usbVoltage := powerSupplyVoltage(readInt(u + "/voltage_now"))
-	usbInputCurrent := float64(readInt(u+"/input_current_now")) / 1e6
+	usbPresent := read(u+"/present") == 1
+	usbOnline := read(u+"/online") == 1
+	usbVoltage := powerSupplyVoltage(read(u + "/voltage_now"))
+	usbInputCurrent := float64(read(u+"/input_current_now")) / 1e6
 	usbInputWatts := usbVoltage * usbInputCurrent
 	batteryWatts := voltage * current
 	filtered := false
@@ -1499,6 +1515,7 @@ func (s *Server) readPower() PowerInfo {
 	s.mu.Lock()
 	now := time.Now()
 	coulombCurrent := s.lastCoulombCurrent
+	coulombValid := false
 	if chargeCounter > 0 && s.lastChargeCounter > 0 && now.After(s.lastChargeCounterAt) {
 		hours := now.Sub(s.lastChargeCounterAt).Hours()
 		if hours > 0 {
@@ -1506,6 +1523,7 @@ func (s *Server) readPower() PowerInfo {
 			// convention: a falling charge counter produces a positive value.
 			measured := (float64(s.lastChargeCounter-chargeCounter) / 1e6) / hours
 			if measured > -20 && measured < 20 {
+				coulombValid = now.Sub(s.lastChargeCounterAt) <= 15*time.Second
 				if s.lastCoulombCurrent == 0 {
 					coulombCurrent = measured
 				} else {
@@ -1532,13 +1550,13 @@ func (s *Server) readPower() PowerInfo {
 	}
 	s.mu.Unlock()
 
-	pdVoltage := powerSupplyVoltage(readInt(u + "/pd_voltage_max"))
+	pdVoltage := powerSupplyVoltage(read(u + "/pd_voltage_max"))
 	if pdVoltage == 0 {
-		pdVoltage = powerSupplyVoltage(readInt(u + "/voltage_max"))
+		pdVoltage = powerSupplyVoltage(read(u + "/voltage_max"))
 	}
-	pdCurrent := float64(readInt(u+"/pd_current_max")) / 1e6
+	pdCurrent := float64(read(u+"/pd_current_max")) / 1e6
 	if pdCurrent == 0 {
-		pdCurrent = float64(readInt(u+"/current_max")) / 1e6
+		pdCurrent = float64(read(u+"/current_max")) / 1e6
 	}
 	usbType := strings.TrimSpace(readText(u + "/real_type"))
 	if usbType == "" {
@@ -1562,16 +1580,26 @@ func (s *Server) readPower() PowerInfo {
 		// Termux even before the heartbeat file has been created.
 		guard = true
 	}
-	return PowerInfo{BatteryPercent: readInt(b + "/capacity"), BatteryTemp: float64(readInt(b+"/temp")) / 10, Voltage: voltage, Current: current, BatteryWatts: round(batteryWatts, 2), AverageCurrent: round(averageCurrent, 3), CoulombCurrent: round(coulombCurrent, 3), ChargeCounterMAh: round(float64(chargeCounter)/1000, 1), TimeToEmptySec: readInt(bms + "/time_to_empty_avg"), Status: strings.TrimSpace(readText(b + "/status")), ChargingEnabled: readInt(b+"/charging_enabled") == 1, InputSuspended: readInt(b+"/input_suspend") == 1, USBPresent: usbPresent, USBOnline: usbOnline, USBType: usbType, USBVoltage: round(usbVoltage, 3), USBInputCurrent: round(usbInputCurrent, 3), USBInputWatts: round(usbInputWatts, 2), USBInputFiltered: filtered, PDVoltage: round(pdVoltage, 2), PDCurrentMax: round(pdCurrent, 3), PDWattsMax: round(pdVoltage*pdCurrent, 1), TypeCMode: strings.TrimSpace(readText(u + "/typec_mode")), PowerRole: strings.TrimSpace(readText(u + "/typec_power_role")), OTGActive: readInt(u+"/otg_switch") == 1, ChargeGuard: guard, ChargePaused: paused, GuardLow: st.Low, GuardHigh: st.High}
+	percent := read(b + "/capacity")
+	temperature := float64(read(b+"/temp")) / 10
+	chargingEnabled := read(b+"/charging_enabled") == 1
+	inputSuspended := read(b+"/input_suspend") == 1
+	finishPowerSample(observed, st, filtered)
+	if observed != nil && chargeCounter > 0 && observed.Valid(hardwareChargeCounter) && coulombValid {
+		setHardwareCoulomb(observed, coulombCurrent*1000)
+	}
+	return PowerInfo{BatteryPercent: percent, BatteryTemp: temperature, Voltage: voltage, Current: current, BatteryWatts: round(batteryWatts, 2), AverageCurrent: round(averageCurrent, 3), CoulombCurrent: round(coulombCurrent, 3), ChargeCounterMAh: round(float64(chargeCounter)/1000, 1), TimeToEmptySec: read(bms + "/time_to_empty_avg"), Status: strings.TrimSpace(readText(b + "/status")), ChargingEnabled: chargingEnabled, InputSuspended: inputSuspended, USBPresent: usbPresent, USBOnline: usbOnline, USBType: usbType, USBVoltage: round(usbVoltage, 3), USBInputCurrent: round(usbInputCurrent, 3), USBInputWatts: round(usbInputWatts, 2), USBInputFiltered: filtered, PDVoltage: round(pdVoltage, 2), PDCurrentMax: round(pdCurrent, 3), PDWattsMax: round(pdVoltage*pdCurrent, 1), TypeCMode: strings.TrimSpace(readText(u + "/typec_mode")), PowerRole: strings.TrimSpace(readText(u + "/typec_power_role")), OTGActive: read(u+"/otg_switch") == 1, ChargeGuard: guard, ChargePaused: paused, GuardLow: st.Low, GuardHigh: st.High}
 }
 
 type BatteryGuardStatus struct {
-	Healthy bool  `json:"healthy"`
-	Enabled bool  `json:"enabled"`
-	Paused  bool  `json:"paused"`
-	Low     int   `json:"low"`
-	High    int   `json:"high"`
-	Updated int64 `json:"updated"`
+	Observed          bool  `json:"-"`
+	ConfiguredEnabled bool  `json:"-"`
+	Healthy           bool  `json:"healthy"`
+	Enabled           bool  `json:"enabled"`
+	Paused            bool  `json:"paused"`
+	Low               int   `json:"low"`
+	High              int   `json:"high"`
+	Updated           int64 `json:"updated"`
 }
 
 func readBatteryGuardStatus(path string, now time.Time) BatteryGuardStatus {
@@ -1593,6 +1621,7 @@ func readBatteryGuardStatus(path string, now time.Time) BatteryGuardStatus {
 	age := now.Sub(time.Unix(updated, 0))
 	if age < -30*time.Second || age > 45*time.Second || values["healthy"] != "1" {
 		return BatteryGuardStatus{
+			Observed: values["enabled"] == "0" || values["enabled"] == "1", ConfiguredEnabled: values["enabled"] == "1",
 			Healthy: false,
 			Enabled: false,
 			Paused:  false,
@@ -1610,6 +1639,7 @@ func readBatteryGuardStatus(path string, now time.Time) BatteryGuardStatus {
 	}
 	if low >= high || low == 0 || high == 0 {
 		return BatteryGuardStatus{
+			Observed: values["enabled"] == "0" || values["enabled"] == "1", ConfiguredEnabled: values["enabled"] == "1",
 			Healthy: false,
 			Enabled: false,
 			Paused:  false,
@@ -1619,6 +1649,7 @@ func readBatteryGuardStatus(path string, now time.Time) BatteryGuardStatus {
 		}
 	}
 	return BatteryGuardStatus{
+		Observed: true, ConfiguredEnabled: values["enabled"] == "1",
 		Healthy: true,
 		Enabled: values["enabled"] == "1",
 		Paused:  values["paused"] == "1",
@@ -1637,7 +1668,11 @@ func readThermals() []ThermalInfo {
 		if !keep {
 			continue
 		}
-		raw := readInt(z + "/temp")
+		rawValue, rawState, _ := hardwareReadInt(z + "/temp")
+		if !hardwareAvailable(rawState) {
+			continue
+		}
+		raw := int(rawValue)
 		temp := float64(raw)
 		if raw > 1000 {
 			temp /= 1000
@@ -1645,7 +1680,7 @@ func readThermals() []ThermalInfo {
 		if temp < 0 || temp > 150 {
 			continue
 		}
-		out = append(out, ThermalInfo{Name: filepath.Base(z), Type: typ, Temp: round(temp, 1)})
+		out = append(out, ThermalInfo{Name: filepath.Base(z), Type: typ, Temp: round(temp, 1), Raw: float64(raw)})
 	}
 	// Keep positions stable between polls. Sorting by temperature made adjacent
 	// sensors swap rows every few seconds and looked like a full-page refresh.
@@ -1766,7 +1801,13 @@ func (s *Server) sampleMetrics(at time.Time) {
 	if memory.Total > 0 {
 		memoryUsage = 100 * float64(memory.Used) / float64(memory.Total)
 	}
-	power := s.readPower()
+	var observed *hardwarePoint
+	if s.hardware != nil && s.hardware.Enabled() {
+		p := s.hardware.PointAt(at)
+		observed = &p
+	}
+	power := s.readPowerObserved(observed)
+	s.submitHardwareSample(observed, cpuUsage, previousCPU.total > 0 && currentCPU.total > previousCPU.total, thermals, memory)
 	aria := s.readAria2Global()
 	_, rates := s.networkSnapshot()
 	draft := s.loadNetworkDraft()

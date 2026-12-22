@@ -46,6 +46,11 @@ Magisk 只负责必须是 root、必须早于用户解锁或必须独立于 Term
 
 ## 网络平面
 
+Router Admin 内的只读硬件监控复用已有 5 秒样本，通过有界队列异步汇总到私有
+SQLite；页面请求不触发采集。它只记录 UFS、供电、热区与 USB/运行证据，不承担
+healthd、battery guard 或原生恢复器的控制职责。存储失败不会影响管理鉴权或路由。
+设计、容量边界和验证见 [硬件健康](../admin/backend/HARDWARE-HEALTH.md)。
+
 `router-network.sh` 管理以下状态：
 
 - WAN/LAN 动态解析；
