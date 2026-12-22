@@ -1,8 +1,12 @@
 # 设备传输站（PairDrop 直传与离线暂存）
 
 浏览器打开同一台路由器的 `http://<router>:3000/`，选择设备发送文字或文件。
-浏览器会保存本机身份，已登记的设备离线时仍保留在列表中；清除网站数据、换浏览器
-或换访问地址后会成为新的身份，可在页面修改设备名称。
+浏览器自动保存本机身份，已登记的设备离线时仍保留在列表中，无需账号登录。
+使用公开的 `jshttp/cookie` 组件维护 HttpOnly、SameSite 的持久 Cookie，并保留本地身份。
+同一主机名从 HTTP 切换到 HTTPS 时，登记接口会自动沿用 Cookie 对应的设备，旧缓存页面也适用。
+HTTPS Cookie 带 Secure 标志；清除全部网站数据、换浏览器或换主机名时可能成为新设备。
+终端自身 IP 变化不影响身份，不根据 IP、MAC 或同名记录冒认、合并设备。
+可在页面修改设备名称。
 
 界面采用浅蓝白色会话布局：桌面左侧搜索和选择设备，右侧按收发方向显示待领取的
 文字消息和文件卡片，底部输入文字或发送文件；手机上切换设备列表与单个会话。客户端设置只修改本机名称；
@@ -83,7 +87,7 @@ sh ~/.stage/pairdrop/deploy-pairdrop.sh <source-archive-sha256>
 
 脚本安装到独立 release 目录，检查依赖与语法，保存旧版本和启动配置后切换软链接；健康检查失败则恢复旧版本，首次部署失败则禁用新服务。已有 `service.env`、RTC 配置保留。默认健康探测端口为 3000。
 
-`apply-local-overlay.py` 为固定上游安装兼容扩展与文件箱，更新 service worker 缓存版本；脚本可重复执行，遇到不匹配的源码则拒绝修改。`LOCAL_OVERLAY` 记录 `op7-mailbox5-text1-initial-shell1-native-ping1`，service worker 为 `v1.11.2-op7-mailbox5`，第三方原始源码仍不提交 Git。原有 RTC 转发只接受同房间真实成员的请求。文件箱新增前端资源，更新后需重新打开页面。
+`apply-local-overlay.py` 为固定上游安装兼容扩展与文件箱，更新 service worker 缓存版本；脚本可重复执行，遇到不匹配的源码则拒绝修改。`LOCAL_OVERLAY` 记录 `op7-mailbox6-text1-initial-shell1-native-ping1-identity-cookie1`，service worker 为 `v1.11.2-op7-mailbox6`，第三方原始源码仍不提交 Git。原有 RTC 转发只接受同房间真实成员的请求。文件箱新增前端资源，更新后需重新打开页面。
 
 已有安装需备份 `public/scripts/util.js`、`public/service-worker.js`、`public/scripts/main.js`、两个 `router-*.js` 客户端、`public/styles/router-mailbox.css`、`server/server.js`、`server/ws-server.js`、两个服务端扩展和 `LOCAL_OVERLAY`，记录原先不存在的新文件以便回滚。先执行 `python apply-local-overlay.py <release> --check`，再应用并检查 JS 语法。服务端扩展需要重启一次 PairDrop；应选择没有传输的时候操作。
 

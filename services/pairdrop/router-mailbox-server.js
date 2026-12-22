@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import express from 'express';
+import cookie from 'cookie';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -38,17 +39,8 @@ function normalizeHost(h) {
 }
 
 function parseCookies(header) {
-    const cookies = {};
-    if (!header || typeof header !== 'string') return cookies;
-    const pairs = header.split(';');
-    for (const pair of pairs) {
-        const idx = pair.indexOf('=');
-        if (idx === -1) continue;
-        const key = pair.slice(0, idx).trim();
-        const val = pair.slice(idx + 1).trim();
-        cookies[key] = val;
-    }
-    return cookies;
+    if (!header || typeof header !== 'string') return {};
+    try { return cookie.parse(header, {decode: value => value}); } catch { return {}; }
 }
 
 function sanitizeFilename(name) {
@@ -599,6 +591,38 @@ export function mountMailbox(app, options = {}) {
         });
     });
 
+    // Operator-only reset. Refuse while any file/message or upload still
+    // depends on an identity; preserve a private recovery copy before changing
+    // the live registry. Browsers automatically register on their next refresh.
+    router.delete('/admin/devices', authenticateAdmin, (req, res) => {
+        if (req.body?.confirm !== 'reset-devices') {
+            return res.status(400).json({error: 'Explicit device reset confirmation required'});
+        }
+        if (files.size || uploadDevices.size || activeUploads.size || inFlightCount) {
+            return res.status(409).json({error: 'Pending items or uploads must finish before device reset'});
+        }
+        const count = devices.size;
+        if (!count) return res.json({ok: true, cleared: 0});
+        const backup = `devices-before-reset-${crypto.randomUUID()}.json`;
+        try {
+            atomicWriteFileSync(path.join(dataDir, backup), serializeDevices(), 0o600);
+            atomicWriteFileSync(devicesFile, '[]', 0o600);
+        } catch {
+            return res.status(507).json({error: 'Could not persist device reset; registry retained'});
+        }
+        devices.clear();
+        for (const entries of deviceSockets.values()) {
+            for (const entry of Array.from(entries)) {
+                entry.onClose();
+                try { entry.socket.close?.(1008, 'Device registry reset'); } catch {}
+            }
+        }
+        deviceSockets.clear();
+        realtimeAuthority.clear();
+        broadcastRoster();
+        return res.json({ok: true, cleared: count, backup});
+    });
+
     // PUT /admin/settings
     router.put('/admin/settings', authenticateAdmin, asyncHandler(async (req, res) => {
         const body = req.body;
@@ -678,7 +702,8 @@ export function mountMailbox(app, options = {}) {
         next();
     }
 
-    // Auth Middleware: Bearer OR download cookie (for GET /files/:id/content only)
+    // Bearer OR the browser's saved device cookie. Cookie authentication is
+    // restricted to downloads and the same-origin identity bootstrap endpoint.
     function authenticateBearerOrCookie(req, res, next) {
         const auth = req.headers.authorization;
         let deviceId = null;
@@ -722,13 +747,44 @@ export function mountMailbox(app, options = {}) {
         next();
     }
 
-    function setAuthCookie(res, deviceId, token) {
-        const cookieVal = encodeURIComponent(`${deviceId}:${token}`);
-        res.setHeader('Set-Cookie', `mailbox_auth=${cookieVal}; Path=/mailbox/api; HttpOnly; SameSite=Strict`);
+    function setAuthCookie(req, res, deviceId, token) {
+        const secure = req.socket?.encrypted === true ||
+            (LOOPBACK_IPS.has(req.socket?.remoteAddress) && req.headers['x-forwarded-proto'] === 'https');
+        // Cookies belong to the host, so the HTTP and HTTPS browser entries
+        // can recover the same ID despite having separate localStorage areas.
+        res.setHeader('Set-Cookie', cookie.serialize('mailbox_auth', `${deviceId}:${token}`, {
+            path: '/mailbox/api', httpOnly: true, sameSite: 'strict', maxAge: 31536000, secure
+        }));
     }
+
+    function savedBrowserIdentity(req) {
+        const value = parseCookies(req.headers.cookie).mailbox_auth;
+        if (!value) return null;
+        let raw;
+        try { raw = decodeURIComponent(value); } catch { return null; }
+        const separator = raw.indexOf(':');
+        if (separator < 0) return null;
+        const id = raw.slice(0, separator), token = raw.slice(separator + 1);
+        const device = isValidUuid(id) ? devices.get(id) : null;
+        return device && timingSafeTokenCheck(token, device.tokenHash) ? {device, token} : null;
+    }
+
+    // No login UI: restore an existing browser identity before registering a
+    // device. The origin middleware above also protects this token response.
+    router.post('/devices/session', authenticateBearerOrCookie, (req, res) => {
+        setAuthCookie(req, res, req.device.id, req.token);
+        res.json({ device: toPublicDevice(req.device), token: req.token });
+    });
 
     // POST /devices (Registration)
     router.post('/devices', asyncHandler(async (req, res) => {
+        // Older cached clients register directly when their origin changes.
+        // Resume the browser cookie here too, preserving the chosen name/ID.
+        const saved = savedBrowserIdentity(req);
+        if (saved) {
+            setAuthCookie(req, res, saved.device.id, saved.token);
+            return res.json({device: toPublicDevice(saved.device), token: saved.token});
+        }
         if (devices.size >= maxDevices) {
             return res.status(403).json({ error: 'Maximum registered device limit reached' });
         }
@@ -763,7 +819,7 @@ export function mountMailbox(app, options = {}) {
         saveDevicesSync();
         broadcastRoster();
 
-        setAuthCookie(res, id, token);
+        setAuthCookie(req, res, id, token);
         return res.status(201).json({
             device: toPublicDevice(deviceRecord),
             token
@@ -809,7 +865,9 @@ export function mountMailbox(app, options = {}) {
         saveDevicesSync();
         broadcastRoster();
 
-        res.setHeader('Set-Cookie', 'mailbox_auth=; Path=/mailbox/api; HttpOnly; SameSite=Strict; Max-Age=0');
+        res.setHeader('Set-Cookie', cookie.serialize('mailbox_auth', '', {
+            path: '/mailbox/api', httpOnly: true, sameSite: 'strict', maxAge: 0
+        }));
         res.json({ ok: true });
     }));
 
@@ -837,7 +895,7 @@ export function mountMailbox(app, options = {}) {
             saveDevicesSync();
         }
 
-        setAuthCookie(res, req.device.id, req.token);
+        setAuthCookie(req, res, req.device.id, req.token);
         res.json({ device: toPublicDevice(req.device) });
     });
 

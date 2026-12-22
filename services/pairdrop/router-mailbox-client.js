@@ -706,10 +706,12 @@
                     localStorage.removeItem(storageKey);
                 }
             }
+            // The registration endpoint automatically resumes the browser's
+            // saved cookie, including for older cached clients and new origins.
             const result = await this.api('/devices', {method: 'POST', body: browserName()});
             this.creds = {id: result.device.id, token: result.token};
             this.me = result.device;
-            localStorage.setItem(storageKey, JSON.stringify(this.creds));
+            try { localStorage.setItem(storageKey, JSON.stringify(this.creds)); } catch {}
             this.authSocketIfNeeded();
             return result.device;
         }

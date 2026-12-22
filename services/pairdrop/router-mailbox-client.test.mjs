@@ -7,7 +7,7 @@ import {webcrypto} from 'node:crypto';
 // Exercise the shipped controller with HTTP-boundary stubs, without starting PairDrop.
 function fixture(text = 'hello') {
     const source = fs.readFileSync(new URL('./router-mailbox-client.js', import.meta.url), 'utf8');
-    const context = vm.createContext({window: {}, document: {activeElement: null},
+    const context = vm.createContext({window: {}, document: {activeElement: null}, navigator: {userAgent: 'Windows Chrome'},
         PeersManager: class {}, crypto: webcrypto, TextEncoder, Uint8Array});
     vm.runInContext(source.replace('controller = new RouterMailbox();', 'window.Controller = RouterMailbox;'), context);
     const c = Object.create(context.window.Controller.prototype);
@@ -19,6 +19,34 @@ function fixture(text = 'hello') {
         notice(text, error) { this.notices.push({text, error}); }});
     return {c, context};
 }
+
+test('A new origin restores its saved browser identity before creating a device', async () => {
+    const {c, context} = fixture();
+    const stored = new Map();
+    context.localStorage = {setItem: (k, v) => stored.set(k, v)};
+    context.navigator = {userAgent: 'Windows Chrome'};
+    c.creds = null;
+    c.authSocketIfNeeded = () => {};
+    const calls = [];
+    c.api = async (path, options) => {
+        calls.push([path, options.method]);
+        assert.equal(path, '/devices');
+        return {device: {id: 'original-device'}, token: 'saved-browser-token'};
+    };
+    await c.identify();
+    assert.equal(c.creds.id, 'original-device');
+    assert.equal(calls.length, 1);
+    assert.equal(JSON.parse(stored.get('op7-mailbox-device-v1')).id, 'original-device');
+});
+
+test('Temporary bootstrap errors never create duplicate devices', async () => {
+    const {c} = fixture();
+    c.creds = null;
+    const calls = [];
+    c.api = async path => {calls.push(path); throw Object.assign(new Error('offline'), {status: 503});};
+    await assert.rejects(c.identify(), /offline/);
+    assert.deepEqual(calls, ['/devices']);
+});
 
 test('Text retry retains the draft and request identity until server confirmation', async () => {
     const {c} = fixture('中文 🌟\nsecond line');

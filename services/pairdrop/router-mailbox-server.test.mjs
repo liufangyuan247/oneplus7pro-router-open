@@ -10,6 +10,78 @@ import { EventEmitter } from 'node:events';
 import { Writable } from 'node:stream';
 import { mountMailbox } from './router-mailbox-server.js';
 
+test('Saved browser cookie resumes the same device without registration or login', async () => {
+    const fix = await createServerFixture({ maxDevices: 1 });
+    try {
+        const registered = await fetch(fix.baseUrl + '/devices', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: 'Stable browser'})
+        });
+        const cookie = registered.headers.get('set-cookie').split(';')[0];
+        assert.match(registered.headers.get('set-cookie'), /Max-Age=31536000/);
+        const original = await registered.json();
+        const resumed = await fetch(fix.baseUrl + '/devices/session', {
+            method: 'POST', headers: {Cookie: cookie, 'X-Forwarded-Proto': 'https'}
+        });
+        assert.equal(resumed.status, 200);
+        assert.match(resumed.headers.get('set-cookie'), /; Secure/);
+        assert.equal(resumed.headers.get('cache-control'), 'no-store');
+        const identity = await resumed.json();
+        assert.equal(identity.device.id, original.device.id);
+        assert.equal(identity.token, original.token);
+        const cachedClient = await fetch(fix.baseUrl + '/devices', {method: 'POST',
+            headers: {Cookie: cookie, 'Content-Type': 'application/json'}, body: JSON.stringify({name: 'Different origin'})});
+        assert.equal(cachedClient.status, 200);
+        assert.equal((await cachedClient.json()).device.id, original.device.id);
+        const roster = await fetch(fix.baseUrl + '/devices', {
+            headers: {Authorization: `Bearer ${identity.device.id}:${identity.token}`}
+        }).then(r => r.json());
+        assert.equal(roster.devices.length, 1);
+    } finally { await fix.cleanup(); }
+});
+
+test('Identity bootstrap rejects absent, forged and cross-origin credentials', async () => {
+    const fix = await createServerFixture();
+    try {
+        const registered = await fetch(fix.baseUrl + '/devices', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: 'Browser'})
+        });
+        const cookie = registered.headers.get('set-cookie').split(';')[0];
+        for (const headers of [{}, {Cookie: 'mailbox_auth=bad'},
+            {Cookie: cookie, Authorization: 'Bearer invalid'}, {Cookie: cookie, Origin: 'https://unrelated.invalid'}]) {
+            const result = await fetch(fix.baseUrl + '/devices/session', {method: 'POST', headers});
+            assert.equal(result.status, headers.Origin ? 403 : 401);
+            assert.equal(result.headers.get('access-control-allow-origin'), null);
+            assert.equal((await result.json()).token, undefined);
+        }
+    } finally { await fix.cleanup(); }
+});
+
+test('Operator reset backs up identities, revokes them and refuses pending delivery', async () => {
+    const fix = await createServerFixture();
+    try {
+        const identity = await fetch(fix.baseUrl + '/devices', {method: 'POST',
+            headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: 'Before reset'})}).then(r => r.json());
+        const auth = {Authorization: `Bearer ${identity.device.id}:${identity.token}`, 'Content-Type': 'application/json'};
+        const admin = {'x-router-mailbox-admin': fs.readFileSync(path.join(fix.dataDir, 'admin.key'), 'utf8').trim(),
+            'Content-Type': 'application/json'};
+        assert.equal((await fetch(fix.baseUrl + '/admin/devices', {method: 'DELETE', headers: auth,
+            body: JSON.stringify({confirm: 'reset-devices'})})).status, 403);
+        const message = await fetch(fix.baseUrl + '/messages', {method: 'POST', headers: auth,
+            body: JSON.stringify({to: identity.device.id, text: 'pending'})}).then(r => r.json());
+        assert.equal((await fetch(fix.baseUrl + '/admin/devices', {method: 'DELETE', headers: admin,
+            body: JSON.stringify({confirm: 'reset-devices'})})).status, 409);
+        await fetch(fix.baseUrl + '/files/' + message.file.id, {method: 'DELETE', headers: auth});
+        const response = await fetch(fix.baseUrl + '/admin/devices', {method: 'DELETE', headers: admin,
+            body: JSON.stringify({confirm: 'reset-devices'})});
+        assert.equal(response.status, 200);
+        const reset = await response.json();
+        assert.equal(reset.cleared, 1);
+        assert.equal(JSON.parse(fs.readFileSync(path.join(fix.dataDir, reset.backup), 'utf8'))[0].id, identity.device.id);
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fix.dataDir, 'devices.json'), 'utf8')), []);
+        assert.equal((await fetch(fix.baseUrl + '/devices/me', {headers: auth})).status, 401);
+    } finally { await fix.cleanup(); }
+});
+
 test('Cleanup preserves a renamed upload until finalization commits metadata', async () => {
     const fix = await createServerFixture({ cleanupIntervalMs: 5 });
     const rename = fs.promises.rename;
