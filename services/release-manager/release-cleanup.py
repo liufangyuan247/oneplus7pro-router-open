@@ -24,7 +24,7 @@ import uuid
 ROOT = Path('/data/local/router-releases')
 SERVICES = ('rclone', 'qbittorrent', 'openlist', 'mihomo', 'cpa', 'cpa-usage-keeper',
             'aria2', 'caddy', 'adguardhome', 'router-admin', 'samba', 'pairdrop',
-            'searxng', 'browser-mcp')
+            'searxng', 'browser-mcp', 'studioos-updater')
 ID = re.compile(r'^[a-f0-9]{32}$')
 SHA = re.compile(r'^[a-f0-9]{64}$')
 DAY = 86400

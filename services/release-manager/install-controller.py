@@ -21,8 +21,9 @@ STAGE = HOME / '.stage/release-manager-controller'
 PYTHON = '/data/data/com.termux/files/usr/bin/python'
 RESCUE = Path('/data/adb/router-stack/recover-cpa.sh')
 SERVICE_NAMES = ('rclone', 'qbittorrent', 'openlist', 'mihomo', 'cpa', 'cpa-usage-keeper',
-                 'aria2', 'caddy', 'adguardhome', 'router-admin', 'samba', 'pairdrop', 'searxng', 'browser-mcp')
+                 'aria2', 'caddy', 'adguardhome', 'router-admin', 'samba', 'pairdrop', 'searxng', 'browser-mcp', 'studioos-updater')
 FILES = {'release_services.py': 'manager/release_services.py',
+         'application_import.py': 'manager/application_import.py',
          'app_runtime.py': 'manager/app_runtime.py',
          'state_approvals.py': 'manager/state_approvals.py',
          'preflight_services.py': 'manager/preflight_services.py',
@@ -119,7 +120,11 @@ def verify_snapshot(root, identity, owner):
         raise RuntimeError('Controller snapshot identity mismatch')
     files = manifest.get('files', {})
     if not files or not set(files).issubset(FILES): raise RuntimeError('Controller snapshot inventory invalid')
-    if manifest.get('kind') == 'release' and set(files) != set(FILES):
+    # One historical complete inventory predates application source imports.
+    # Accept that exact inventory for verification/rollback while every newly
+    # published snapshot still has to contain the entire current FILES table.
+    complete_inventories = (set(FILES), set(FILES) - {'application_import.py'})
+    if manifest.get('kind') == 'release' and set(files) not in complete_inventories:
         raise RuntimeError('Incomplete controller release')
     expected_paths = {'controller.json'} | {FILES[name] for name in files}
     actual_paths = set()

@@ -16,6 +16,8 @@ KMS 完全排除在安装、启停、恢复、探测和清理清单之外。`ssh
 
 普通升级只下载、校验和解包 APT 包，不运行包安装、卸载或维护脚本。GitHub 资产必须有官方 SHA256；缺少摘要时拒绝发布。准备进程使用私有挂载空间，将 Termux PREFIX 设为只读，降为 Termux UID、清空 capabilities、设置 no-new-privs，并遮蔽常见 root 入口；宿主挂载空间保持原样。
 
+APT 候选先在任务目录刷新签名索引，解析及下载始终使用同一套私有索引；列表、缓存和日志都不写入共享 PREFIX。索引或包下载失败时，使用官方 Termux 源重新准备完整依赖集合，不混用失败镜像已经解包的内容。沿用受信任的 APT 公钥，不允许未认证或不安全源，并禁用全局更新钩子。两次均失败时，网页显示具体索引、依赖解析或依赖包下载阶段，现有版本保持运行。
+
 root 控制器验证文件清单、摘要和 ELF 依赖闭包，将版本封存在 `/data/local/router-releases/<service>/releases/<id>/`。服务入口为该服务的 `current/run`，运行库及应用代码随版本封存，账号、配置、会话和业务数据继续使用原持久目录。普通发布不覆盖共享 `$PREFIX/bin`、`$PREFIX/lib` 或软件包数据库。
 
 Node/Python 服务还需要封存解释器、应用资源和原生模块依赖。Samba 的编译路径包含绝对模块目录和 RPC helper 路径，专用原生 launcher 在该进程的私有只读挂载空间内重定向这些路径；仅设置 `LD_LIBRARY_PATH` 不足以完成隔离。验收同时核对真实进程及实际库映射，包括 `dlopen("libz.so")` 一类未版本化别名，不能只检查 `DT_NEEDED`。
@@ -87,7 +89,12 @@ su -c '/data/local/router-releases/bin/router-release rollback rclone'
 
 # 已封存当前版本后，单独完成 launcher 迁移和实际验收
 su -c '/data/local/router-releases/bin/router-release migrate aria2'
+
+# 准备检查及必要的兼容性审批通过后，发布同一个已封存候选
+su -c '/data/local/router-releases/bin/router-release promote qbittorrent CANDIDATE_ID'
 ```
+
+`promote` 的候选必须为该服务已封存的 32 位十六进制发布 ID。它复用同一份已检查文件，仍须通过完整摘要、状态兼容、任务互斥和就绪验证；不能用来绕过门禁，也不会重新下载另一份未经验证的候选。
 
 进入隔离名单不等于已开放通用一键升级；后台只对明确配置安全更新源的服务开放对应操作。定制构建和解释器应用保留专用发布限制。Rclone 有未完成任务、传输或校验时拒绝启停，aria2 也有任务忙碌保护；不会为升级取消任务。发布流程不调用上游订阅刷新，也不改变 Mihomo 中手动选中的节点。
 

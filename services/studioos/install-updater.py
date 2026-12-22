@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
+if Path('/data/local/router-releases/studioos-updater/current/manifest.json').is_file():
+    raise SystemExit('Updater uses isolated releases; use router-release check-import/import studioos-updater')
 app = Path.home() / "router-apps/studioos"
 service = Path.home() / "router-stack/services/studioos-updater"
 prefix = Path(os.environ["PREFIX"])

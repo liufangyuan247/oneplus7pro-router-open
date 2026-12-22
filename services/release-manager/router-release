@@ -3,6 +3,13 @@ set -eu
 export PATH=/system/bin:/system/xbin:/vendor/bin:/sbin
 unset LD_PRELOAD LD_LIBRARY_PATH PYTHONHOME PYTHONPATH PYTHONSTARTUP PYTHONUSERBASE
 CONTROLLER=$(/system/bin/dirname "$('/system/bin/readlink' -f "$0")")/..
+if [ "$1" = promote ]; then
+  [ "$#" -eq 3 ] || exit 2
+  case "$2" in rclone|qbittorrent|openlist|mihomo|cpa|cpa-usage-keeper|browser-mcp|aria2|caddy|adguardhome|router-admin|samba|pairdrop|searxng|studioos-updater) ;; *) exit 2 ;; esac
+  case "$3" in *[!a-f0-9]*|'') exit 2 ;; esac
+  [ "${#3}" -eq 32 ] || exit 2
+  exec /data/data/com.termux/files/usr/bin/python -I -B "$CONTROLLER/manager/release-manager.py" "$1" "$2" "$3"
+fi
 if [ "$1" = approve-state ]; then
   [ "$#" -eq 3 ] || exit 2
   case "$2" in openlist|qbittorrent|cpa|cpa-usage-keeper|aria2|adguardhome|samba|router-admin|pairdrop|searxng) ;; *) exit 2 ;; esac
@@ -18,8 +25,8 @@ if [ "$1" = cleanup ]; then
     *) exit 2 ;;
   esac
 fi
-case "$1" in status|upgrade|check|rollback|import|migrate) ;; *) exit 2 ;; esac
-case "$2" in rclone|qbittorrent|openlist|mihomo|cpa|cpa-usage-keeper|browser-mcp|aria2|caddy|adguardhome|router-admin|samba|pairdrop|searxng) ;; *) exit 2 ;; esac
+case "$1" in status|upgrade|check|rollback|import|check-import|migrate|adopt) ;; *) exit 2 ;; esac
+case "$2" in rclone|qbittorrent|openlist|mihomo|cpa|cpa-usage-keeper|browser-mcp|aria2|caddy|adguardhome|router-admin|samba|pairdrop|searxng|studioos-updater) ;; *) exit 2 ;; esac
 if [ "$1" = migrate ]; then
   exec /data/data/com.termux/files/usr/bin/python -I -B "$CONTROLLER/manager/migrate-service.py" "$2"
 fi

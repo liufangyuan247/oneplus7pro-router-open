@@ -13,7 +13,7 @@ class ApplicationSnapshotTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.home, self.prefix = self.root / 'home', self.root / 'usr'
         self.home.mkdir()
         self.prefix.mkdir()
@@ -114,6 +114,29 @@ class ApplicationSnapshotTests(unittest.TestCase):
     def test_unknown_service_is_rejected(self):
         with self.assertRaises(RuntimeError):
             m.snapshot_application('kms', self.release, home=self.home, prefix=self.prefix)
+
+    def test_updater_seals_only_maintenance_code_and_private_python(self):
+        root = self.home / 'router-apps/studioos'
+        self.file(root / 'auto-update.py', 'print("maintenance")')
+        self.file(root / 'current/private-data.json', 'private sentinel')
+        self.file(root / 'config/runtime.env', 'private sentinel')
+        self.file(self.prefix / 'lib/python3.14/os.py')
+        self.file(self.prefix / 'lib/python3.14/site-packages/unwanted.py', 'private sentinel')
+        plan = m.snapshot_application('studioos-updater', self.release, home=self.home, prefix=self.prefix)
+        self.assertEqual(plan['entry'], 'app/auto-update.py')
+        self.assertEqual(plan['runtimeKind'], 'python')
+        self.assertEqual(plan['launchEnvironment']['PYTHONHOME'], '$HERE')
+        self.assertEqual(sorted(p.name for p in (self.release / 'app').iterdir()), ['auto-update.py'])
+        self.assertFalse((self.release / 'lib/python3.14/site-packages').exists())
+
+    def test_updater_operator_source_does_not_overwrite_running_source(self):
+        original = self.file(self.home / 'router-apps/studioos/auto-update.py', 'old')
+        source = self.root / 'verified-source'
+        self.file(source / 'auto-update.py', 'new')
+        self.file(self.prefix / 'lib/python3.14/os.py')
+        m.snapshot_application('studioos-updater', self.release, home=self.home, prefix=self.prefix, source=source)
+        self.assertEqual((self.release / 'app/auto-update.py').read_text(), 'new')
+        self.assertEqual(original.read_text(), 'old')
 
     def test_migration_changes_complete_entry_and_drops_mutable_cwd(self):
         for name in m.APP_NAMES:

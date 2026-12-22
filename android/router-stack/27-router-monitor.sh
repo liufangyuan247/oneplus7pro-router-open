@@ -3,6 +3,7 @@
 export PATH=/system/bin:/system/xbin:/vendor/bin:/sbin
 unset LD_PRELOAD LD_LIBRARY_PATH
 ROOT=/data/adb/router-stack
+RELEASES=/data/local/router-releases
 APP_HOME=/data/data/com.termux/files/home
 STACK="$APP_HOME/router-stack"
 OUT="$APP_HOME/router-data/admin/monitoring"
@@ -67,7 +68,7 @@ if [ "$mode" = --audit ]; then
   owner=$(stat -c '%u:%g' "$APP_HOME" 2>/dev/null || true)
   case "$owner" in ''|*[!0-9:]*) exit 1 ;; esac
   mkdir -p "$OUT"; chown "$owner" "$OUT"; chmod 700 "$OUT"
-    for service in rclone qbittorrent openlist mihomo cpa cpa-usage-keeper aria2 caddy adguardhome router-admin samba browser-mcp pairdrop searxng; do
+    for service in rclone qbittorrent openlist mihomo cpa cpa-usage-keeper aria2 caddy adguardhome router-admin samba browser-mcp pairdrop searxng studioos-updater; do
       now=$(date +%s)
       if [ ! -f "$STACK/services/$service/down" ] && [ ! -r "$STACK/services/$service/supervise/status" ]; then
         result='{"ready":false,"state":"supervisor_unavailable"}'
@@ -98,6 +99,9 @@ next_runtime=0
 while :; do
   now=$(date +%s)
   printf '%s\n' "$now" > "$ROOT/monitor.heartbeat"
+  if [ -f "$RELEASES/studioos-updater/pending.json" ]; then
+    /system/bin/timeout -k 1 65 /data/local/router-releases/bin/router-release-sandbox --recover-live >/dev/null 2>&1 || true
+  fi
   keeper_age=$(age_of "$ROOT/keeper.heartbeat")
   if [ -f "$STACK/enabled" ] && [ "$keeper_age" -gt 180 ]; then
     event keeper warning_stale_recovering

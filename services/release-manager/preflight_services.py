@@ -65,6 +65,13 @@ def check_application(name, release, work, prefix):
             (work / 'imports.private.log').write_bytes(result.stdout + result.stderr)
             raise RuntimeError('Private Python native imports failed')
         endpoint = '/healthz'
+    elif name == 'studioos-updater':
+        # An isolated disabled inbox exercises imports, main() and the process
+        # lock without contacting GitHub or opening production application data.
+        updates = work / 'home/router-apps/studioos/updates'
+        updates.mkdir(parents=True)
+        (updates / 'config.json').write_text('{"enabled": false}')
+        endpoint = None
     else:
         raise ValueError('Unsupported temporary application check')
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -75,6 +82,18 @@ def check_application(name, release, work, prefix):
             while time.monotonic() < deadline:
                 if process.poll() is not None:
                     raise RuntimeError('Private application exited before readiness')
+                if name == 'studioos-updater':
+                    lock = updates / 'check.lock'
+                    if lock.exists() and (updates / 'status.json').exists():
+                        import fcntl
+                        with lock.open('rb') as stream:
+                            try:
+                                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            except BlockingIOError:
+                                private_mappings(process.pid, prefix)
+                                return
+                    time.sleep(.05)
+                    continue
                 try:
                     with http.open('http://127.0.0.1:' + str(port) + endpoint, timeout=2) as response:
                         if response.status == 200:

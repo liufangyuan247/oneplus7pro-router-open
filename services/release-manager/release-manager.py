@@ -16,6 +16,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -48,7 +49,7 @@ SPECS = {
     'cpa-usage-keeper': {'binary': 'cpa-usage-keeper', 'args': ['--version'], 'port': 8320},
 }
 SPECS.update(EXTRA_SPECS)
-SPECS.update({name: dict(spec, kind='python' if name == 'searxng' else 'node') for name, spec in APP_SPECS.items()})
+SPECS.update({name: dict(spec, kind='python' if spec['runtimePackage'] == 'python' else 'node') for name, spec in APP_SPECS.items()})
 SYSTEM_LIBS = {'libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libandroid.so', 'libstdc++.so'}
 TERMINAL = {'SUCCEEDED', 'UP_TO_DATE', 'ROLLED_BACK', 'FAILED', 'RECOVERED', 'ADOPTED', 'VERIFIED'}
 
@@ -137,10 +138,10 @@ def pointer(name, value, label='current'):
         os.close(fd)
 
 
-def package_version(package, candidate=False):
+def package_version(package, candidate=False, *, env=None):
     if not candidate:
         return command([BASE / 'bin/dpkg-query', '-W', '-f=${Version}', package]).strip()
-    text = command([BASE / 'bin/apt-cache', 'policy', package])
+    text = command([BASE / 'bin/apt-cache', 'policy', package], env=env)
     match = re.search(r'^\s*Candidate:\s*(\S+)', text, re.M)
     if not match or match[1] == '(none)':
         raise RuntimeError('No package candidate: ' + package)
@@ -221,8 +222,69 @@ def confined_member(name):
     return not path.is_absolute() and bool(path.parts) and '..' not in path.parts
 
 
-def acquire_packages(package, work):
-    """Read the signed APT index, download and extract; never install packages."""
+def private_apt_environment(work, *, official=False):
+    """Keep fresh signed indexes, caches and logs inside this preparation job."""
+    work = Path(work)
+    apt = work / 'apt'
+    for member in ('lists/partial', 'cache/archives/partial', 'state', 'log', 'sources.list.d'):
+        (apt / member).mkdir(parents=True)
+    source_list = BASE / 'etc/apt/sources.list'
+    source_parts = BASE / 'etc/apt/sources.list.d'
+    if official:
+        # Only substitute known Termux repository roots. Preserve suites,
+        # components, signed-by options and every unrelated repository.
+        def official_url(match):
+            raw = match.group(0)
+            value = urllib.parse.urlsplit(raw)
+            repo = value.path.rstrip('/').rsplit('/', 1)[-1]
+            if (repo in ('termux-main', 'termux-root', 'termux-x11')
+                    and not value.username and not value.password
+                    and not value.query and not value.fragment):
+                return 'https://packages.termux.dev/apt/' + repo
+            return raw
+        def copy_source(source, target):
+            text = re.sub(r'https?://[^\s\"<>]+', official_url, source.read_text())
+            target.write_text(text)
+        if source_list.is_file():
+            copy_source(source_list, apt / 'sources.list')
+        else:
+            (apt / 'sources.list').write_text('')
+        if source_parts.is_dir():
+            for source in sorted(source_parts.iterdir()):
+                if source.is_file() and source.suffix in ('.list', '.sources'):
+                    copy_source(source, apt / 'sources.list.d' / source.name)
+        source_list, source_parts = apt / 'sources.list', apt / 'sources.list.d'
+    values = {
+        'Dir::Etc::parts': '-', 'Dir::Etc::main': '-',
+        'Dir::Etc::sourcelist': source_list, 'Dir::Etc::sourceparts': source_parts,
+        'Dir::Etc::trusted': BASE / 'etc/apt/trusted.gpg',
+        'Dir::Etc::trustedparts': BASE / 'etc/apt/trusted.gpg.d',
+        'Dir::State': apt / 'state', 'Dir::State::status': BASE / 'var/lib/dpkg/status',
+        'Dir::State::lists': apt / 'lists',
+        'Dir::Cache': apt / 'cache',
+        'Dir::Cache::pkgcache': apt / 'cache/pkgcache.bin',
+        'Dir::Cache::srcpkgcache': apt / 'cache/srcpkgcache.bin',
+        'Dir::Cache::archives': apt / 'cache/archives', 'Dir::Log': apt / 'log',
+        'Acquire::Languages': 'none', 'Acquire::Retries': '1',
+        'Acquire::http::Timeout': '25', 'Acquire::https::Timeout': '25',
+        'APT::Update::Error-Mode': 'any',
+        'APT::Get::AllowUnauthenticated': 'false',
+        'Acquire::AllowInsecureRepositories': 'false',
+        'Acquire::AllowDowngradeToInsecureRepositories': 'false',
+    }
+    config = apt / 'apt.conf'
+    config.write_text(''.join(key + ' ' + json.dumps(str(value)) + ';\n'
+                              for key, value in values.items()))
+    config.chmod(0o600)
+    # APT_CONFIG is read before default configuration. Disabling main/parts
+    # prevents system update hooks from being inherited in this sandbox.
+    return dict(os.environ, APT_CONFIG=str(config))
+
+
+def acquire_package_attempt(package, work, env, progress):
+    """Resolve and download one complete closure from one immutable index set."""
+    progress.update(stage='index', package=package)
+    command([BASE / 'bin/apt-get', 'update', '--error-on=any'], env=env, timeout=180)
     pending, versions, debs = [package], {}, []
     extracted = work / 'packages-root'
     extracted.mkdir()
@@ -232,8 +294,9 @@ def acquire_packages(package, work):
             continue
         if not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*', name):
             raise RuntimeError('Invalid dependency package')
-        version = package_version(name, True)
-        metadata = command([BASE / 'bin/apt-cache', 'show', name + '=' + version])
+        progress.update(stage='resolve', package=name)
+        version = package_version(name, True, env=env)
+        metadata = command([BASE / 'bin/apt-cache', 'show', name + '=' + version], env=env)
         dependencies = []
         for line in metadata.splitlines():
             if line.startswith(('Depends:', 'Pre-Depends:')):
@@ -242,7 +305,7 @@ def acquire_packages(package, work):
                     chosen = None
                     for alternative in alternatives:
                         try:
-                            package_version(alternative, True)
+                            package_version(alternative, True, env=env)
                             chosen = alternative
                             break
                         except RuntimeError:
@@ -253,7 +316,8 @@ def acquire_packages(package, work):
         versions[name] = version
         folder = work / ('download-' + name)
         folder.mkdir()
-        command([BASE / 'bin/apt-get', 'download', name + '=' + version], cwd=folder, timeout=180)
+        progress.update(stage='download', package=name)
+        command([BASE / 'bin/apt-get', 'download', name + '=' + version], cwd=folder, env=env, timeout=180)
         candidates = list(folder.glob('*.deb'))
         if len(candidates) != 1:
             raise RuntimeError('Unexpected package download result')
@@ -264,6 +328,46 @@ def acquire_packages(package, work):
         if len(versions) > 100:
             raise RuntimeError('Dependency closure is unexpectedly large')
     return extracted / str(BASE).lstrip('/'), debs
+
+
+def acquire_packages(package, work):
+    """Refresh private indexes and retry a whole closure, never shared packages."""
+    progress = {'stage': 'index', 'package': package}
+    for index, official in enumerate((False, True)):
+        attempt = Path(work) / ('package-attempt-' + str(index))
+        attempt.mkdir()
+        try:
+            env = private_apt_environment(attempt, official=official)
+            return acquire_package_attempt(package, attempt, env, progress)
+        except (RuntimeError, subprocess.TimeoutExpired):
+            # A mirror can advertise an archive it has already deleted. Never
+            # mix its partial extraction with the fallback's newer dependency set.
+            if not official:
+                print('Package source attempt failed; retrying a fresh private index from official Termux repositories',
+                      file=sys.stderr, flush=True)
+                continue
+            (Path(work) / 'preparation-error.json').write_text(json.dumps({
+                'kind': 'package-acquisition', **progress}))
+            raise RuntimeError(package_preparation_error(work)) from None
+
+
+def package_preparation_error(work):
+    """Expose only fixed stages and validated package names, never APT output."""
+    generic = '独立候选准备或检查失败，现有服务未切换；请查看发布任务日志'
+    try:
+        fd = os.open(Path(work) / 'preparation-error.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 4096:
+                return generic
+            error = json.load(stream)
+        package = error.get('package', '')
+        if error.get('kind') != 'package-acquisition' or not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*', package):
+            return generic
+        stage = {'index': '软件源索引刷新', 'resolve': '依赖解析', 'download': '依赖包下载'}.get(error.get('stage'))
+        return stage + '失败（' + package + '），已尝试私有索引和官方源；现有服务未切换' if stage else generic
+    except (OSError, ValueError, TypeError, AttributeError):
+        return generic
 
 
 def download(url, path, expected=None):
@@ -313,7 +417,7 @@ def acquire_github(name, work):
     return prefix, [{'name': spec['repo'], 'version': version, 'sha256': digest(archive)}]
 
 
-def bundle(name, source_prefix, destination):
+def bundle(name, source_prefix, destination, *, application_source=None):
     (destination / 'bin').mkdir(parents=True)
     (destination / 'lib').mkdir()
     binary = SPECS[name]['binary']
@@ -328,7 +432,7 @@ def bundle(name, source_prefix, destination):
     approved_roots = [source_prefix.resolve()]
     application = None
     if SPECS[name].get('appRuntime') and name != 'browser-mcp':
-        application = snapshot_application(name, destination, home=HOME, prefix=source_prefix)
+        application = snapshot_application(name, destination, home=HOME, prefix=source_prefix, source=application_source)
         pending.extend(application['nativeFiles'])
         directories.extend(application['libraryDirs'])
         approved_roots.extend(path.resolve() for path in application['assetRoots'])
@@ -598,19 +702,24 @@ def prepare(name, identity):
     packages = []
     source = BASE
     attestation = None
-    if task['action'] == 'import':
-        if name not in ('cpa', 'cpa-usage-keeper', 'router-admin'):
+    application_source = None
+    if task['action'] in ('import', 'check-import'):
+        if name not in ('cpa', 'cpa-usage-keeper', 'router-admin', 'studioos-updater', 'pairdrop'):
             raise RuntimeError('This service does not accept custom executable imports')
         intake = HOME / '.stage/service-release-import' / name
         attestation = read(intake / 'manifest.json')
         if attestation.get('stateCompatibility') != 'bidirectional' or not re.fullmatch('[a-f0-9]{40}', attestation.get('upstreamCommit', '')):
             raise RuntimeError('Custom build requires source provenance and validated bidirectional state compatibility')
-        if digest(intake / 'binary') != attestation.get('sha256'):
-            raise RuntimeError('Custom build checksum mismatch')
-        source = job / 'import-prefix'
-        (source / 'bin').mkdir(parents=True)
-        shutil.copy2(intake / 'binary', source / 'bin' / SPECS[name]['binary'])
-        (source / 'bin' / SPECS[name]['binary']).chmod(0o755)
+        if name in ('studioos-updater', 'pairdrop'):
+            from application_import import extract_application
+            application_source = extract_application(intake / 'source.tar.gz', job / 'import-app', attestation.get('sha256'))
+        else:
+            if digest(intake / 'binary') != attestation.get('sha256'):
+                raise RuntimeError('Custom build checksum mismatch')
+            source = job / 'import-prefix'
+            (source / 'bin').mkdir(parents=True)
+            shutil.copy2(intake / 'binary', source / 'bin' / SPECS[name]['binary'])
+            (source / 'bin' / SPECS[name]['binary']).chmod(0o755)
         packages = [{'name': name, 'version': attestation['customVersion'], 'sha256': attestation['sha256']}]
     elif task['action'] in ('upgrade', 'check'):
         if SPECS[name].get('appRuntime'):
@@ -627,7 +736,7 @@ def prepare(name, identity):
         raise RuntimeError('Only packaged service closures accept baseline repacking')
     release = job / 'bundle'
     release.mkdir()
-    libraries = bundle(name, source, release)
+    libraries = bundle(name, source, release, application_source=application_source)
     testdir = job / 'preflight'
     testdir.mkdir()
     version_hint = None
@@ -718,6 +827,9 @@ def seal(name, identity):
 
 
 def service(action, name):
+    if name == 'studioos-updater' and action == 'down':
+        command([CONTROLLER / 'bin/router-release-sandbox', '--stop-idle-updater'], timeout=55)
+        return
     command([BASE / 'bin/sv', '-w', '45', action, SERVICES / name], timeout=55)
 
 
@@ -842,6 +954,13 @@ def worker(name, identity, inherited):
         if task['action'] == 'activate':
             switch(name, manifest(name), migration=task.get('migration'))
             return
+        if task['action'] == 'promote':
+            selected = task.get('selected', '')
+            if not re.fullmatch('[a-f0-9]{32}', selected):
+                raise RuntimeError('Invalid sealed candidate ID')
+            candidate = verify_release(ROOT / name / 'releases' / selected, name)
+            switch(name, candidate)
+            return
         task_state(name, phase='PREPARING', message='在只读底座中准备独立运行环境')
         with (job / 'preparer.private.log').open('wb') as log:
             sandbox = CONTROLLER / 'bin/router-release-sandbox'
@@ -856,10 +975,10 @@ def worker(name, identity, inherited):
                 except ProcessLookupError:
                     pass
         if code:
-            raise RuntimeError('独立候选准备或检查失败，现有服务未切换；请查看发布任务日志')
+            raise RuntimeError(package_preparation_error(job))
         candidate = seal(name, identity)
         current = manifest(name)
-        if task['action'] == 'check':
+        if task['action'] in ('check', 'check-import'):
             task_state(name, phase='VERIFIED', ok=True, version=candidate['version'], message='候选与独立依赖已通过准备检查，运行中的版本未切换')
             return
         if task['action'] == 'adopt':
@@ -905,15 +1024,20 @@ def start(action, name, *, inherited_lock=None, request_extra=None):
         if not borrowed: lock.close()
         raise RuntimeError('另一个服务发布任务正在进行')
     extra = request_extra or {}
-    if set(extra) - {'migration'}:
+    if set(extra) - {'migration', 'selected'}:
         if not borrowed: lock.close()
         raise RuntimeError('Unsupported release request metadata')
+    if (action == 'promote' and (set(extra) != {'selected'}
+            or not re.fullmatch('[a-f0-9]{32}', str(extra.get('selected', ''))))
+            or action != 'promote' and 'selected' in extra):
+        if not borrowed: lock.close()
+        raise RuntimeError('Promotion requires a fixed sealed candidate ID')
     try:
         recover_one(name, migration=extra.get('migration') if action == 'activate' and borrowed else None)
         migration_state = read(ROOT / name / 'migration-state.json')
-        if migration_state.get('isolated') is False and action not in ('adopt', 'activate', 'check'):
+        if migration_state.get('isolated') is False and action not in ('adopt', 'activate', 'check', 'check-import'):
             raise RuntimeError('服务已恢复为原启动方式，需先完成隔离迁移再发布')
-        if action not in ('check', 'adopt') and (SERVICES / name / 'down').exists():
+        if action not in ('check', 'check-import', 'adopt') and (SERVICES / name / 'down').exists():
             raise RuntimeError('服务已停用，仅允许准备检查；发布流程不能顺带启动停用服务')
         require_idle(name)
         return _start_locked(action, name, lock, extra)
@@ -964,7 +1088,7 @@ def status(name):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['adopt', 'repack', 'activate', 'import', 'upgrade', 'check', 'rollback', 'status', 'recover', 'prepare', 'worker', 'approve-state'])
+    parser.add_argument('action', choices=['adopt', 'repack', 'activate', 'import', 'check-import', 'upgrade', 'check', 'promote', 'rollback', 'status', 'recover', 'prepare', 'worker', 'approve-state'])
     parser.add_argument('service', choices=sorted(SPECS))
     parser.add_argument('identity', nargs='?')
     parser.add_argument('fd', nargs='?', type=int)
@@ -1004,6 +1128,8 @@ def main():
             result = install_report(ROOT, HOME, args.service, args.identity or '', durable)
     elif args.action == 'recover':
         result = {'recovered': recover_one(args.service)}
+    elif args.action == 'promote':
+        result = start('promote', args.service, request_extra={'selected': args.identity or ''})
     else:
         result = start(args.action, args.service)
     print(json.dumps(result, ensure_ascii=False), flush=True)

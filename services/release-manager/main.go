@@ -19,6 +19,16 @@ const base = "/data/data/com.termux/files/usr"
 func fail(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--stop-idle-updater" {
+		if os.Geteuid() != 0 {
+			fail(fmt.Errorf("root required"))
+		}
+		r := nativeRecoveryRuntime{root: "/data/local/router-releases", services: "/data/data/com.termux/files/home/router-stack/services", home: "/data/data/com.termux/files/home"}
+		if err := r.stopIdleUpdater(); err != nil {
+			fail(err)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "--check-service" {
 		result := map[string]any{"service": os.Args[2], "ready": false}
 		respond := func(err error) {

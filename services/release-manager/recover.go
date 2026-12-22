@@ -17,7 +17,7 @@ import (
 var releaseID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 // Fixed allowlist: never discover services by walking user-controlled folders.
-var recoverServices = []string{"rclone", "qbittorrent", "openlist", "mihomo", "cpa", "cpa-usage-keeper", "aria2", "caddy", "adguardhome", "router-admin", "samba", "browser-mcp", "pairdrop", "searxng"}
+var recoverServices = []string{"rclone", "qbittorrent", "openlist", "mihomo", "cpa", "cpa-usage-keeper", "aria2", "caddy", "adguardhome", "router-admin", "samba", "browser-mcp", "pairdrop", "searxng", "studioos-updater"}
 
 func allowedRecoveryService(name string) bool {
 	for _, allowed := range recoverServices {

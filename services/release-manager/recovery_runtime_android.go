@@ -264,6 +264,9 @@ func (r nativeRecoveryRuntime) Stop(name string) error {
 	if !allowedRecoveryService(name) {
 		return fmt.Errorf("unsupported service")
 	}
+	if name == "studioos-updater" {
+		return r.stopIdleUpdater()
+	}
 	if name == "rclone" {
 		if err := r.rcloneIdle(); err != nil {
 			return err
@@ -349,6 +352,8 @@ func (r nativeRecoveryRuntime) endpointReady(name string) error {
 		_, _, err = recoveryHTTP(client, "GET", "http://127.0.0.1:9090/api/health", nil, 200)
 	case "pairdrop":
 		_, _, err = recoveryHTTP(client, "GET", "http://127.0.0.1:3000/", nil, 200)
+	case "studioos-updater":
+		err = r.updaterReady()
 	case "searxng":
 		endpoint, e := r.searxngHealthEndpoint()
 		if e != nil {

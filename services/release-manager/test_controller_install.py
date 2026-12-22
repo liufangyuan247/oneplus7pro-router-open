@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('controller_installer', Path(__file__).with_name('install-controller.py'))
 installer = importlib.util.module_from_spec(spec)
@@ -19,6 +20,17 @@ class PowerLoss(BaseException):
 
 
 class ControllerTests(unittest.TestCase):
+    def test_previous_complete_inventory_survives_a_new_module(self):
+        old_files = {k: v for k, v in installer.FILES.items() if k != 'application_import.py'}
+        with patch.object(installer, 'FILES', old_files):
+            self.write_stage('old')
+            old = self.install()['current']
+        self.write_stage('new')
+        result = self.install()
+        self.assertEqual(result['previous'], old)
+        self.assertNotEqual(result['current'], old)
+        installer.verify_snapshot(self.root, old, self.owner)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.folder = Path(self.temp.name)

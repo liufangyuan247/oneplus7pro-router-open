@@ -6,6 +6,7 @@ copies the interpreter and every ELF dependency reported by ``nativeFiles``.
 Returned launch paths use $HERE so they remain valid after the draft is sealed.
 """
 import json
+import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -13,7 +14,7 @@ import shutil
 import stat
 
 
-APP_NAMES = ('pairdrop', 'searxng', 'browser-mcp')
+APP_NAMES = ('pairdrop', 'searxng', 'browser-mcp', 'studioos-updater')
 PYTHON_VERSION = '3.14'
 APP_SPECS = {
     'pairdrop': {'binary': 'node', 'args': ['--version'], 'port': 3000,
@@ -22,6 +23,8 @@ APP_SPECS = {
                 'runtimePackage': 'python', 'appRuntime': True},
     'browser-mcp': {'binary': 'node', 'args': ['--version'], 'port': 0,
                     'runtimePackage': 'nodejs-lts', 'appRuntime': True},
+    'studioos-updater': {'binary': 'python3.14', 'args': ['--version'], 'port': 0,
+                        'runtimePackage': 'python', 'appRuntime': True},
 }
 
 
@@ -35,6 +38,10 @@ def migration_replacements(name, entrypoint):
     elif name == 'searxng':
         old = 'exec nice -n 10 "$APP/venv/bin/python" "$HOME/router-apps/searxng/serve.py"'
         directory = 'cd "$APP" || exit 1'
+    elif name == 'studioos-updater':
+        old = ('exec /data/data/com.termux/files/usr/bin/python -u '
+               '/data/data/com.termux/files/home/router-apps/studioos/auto-update.py')
+        directory = None
     else:
         old = ('exec /data/data/com.termux/files/usr/bin/env '
                'BROWSER_MCP_SOCKET=/data/data/com.termux/files/home/router-apps/browser-mcp/state/browser.sock '
@@ -157,7 +164,7 @@ def _native_files(root):
     return sorted(result)
 
 
-def snapshot_application(name, destination, *, home, prefix):
+def snapshot_application(name, destination, *, home, prefix, source=None):
     """Return a snapshot/launch plan; caller closes and checks native deps.
 
     The interpreter is not copied here. ``interpreter`` names its required
@@ -170,7 +177,7 @@ def snapshot_application(name, destination, *, home, prefix):
     home, prefix, destination = Path(home), Path(prefix), Path(destination)
     if not destination.is_dir() or destination.is_symlink():
         raise RuntimeError('Controller must provide an empty regular release directory')
-    source_root = home / 'router-apps' / name
+    source_root = Path(source) if source is not None else home / 'router-apps' / ('studioos' if name == 'studioos-updater' else name)
     current = (source_root / 'current').resolve() if (source_root / 'current').exists() else source_root.resolve()
     if not _contained(current, source_root.resolve()):
         raise RuntimeError('Application current points outside its application root')
@@ -187,6 +194,19 @@ def snapshot_application(name, destination, *, home, prefix):
                 _copy_file(current / member, app / member, current)
         result.update(appVersion=_product_version(app / 'package.json'), entry='app/server/index.js', args=[])
         result['externalDataPaths'] = [home / 'router-data/pairdrop']
+
+    elif name == 'studioos-updater':
+        # The updater is separate from the StudioOS application current link.
+        _copy_file(source_root / 'auto-update.py', app / 'auto-update.py', source_root)
+        checksum = hashlib.sha256((app / 'auto-update.py').read_bytes()).hexdigest()
+        result.update(runtimeKind='python', interpreter='python' + PYTHON_VERSION,
+                      appVersion='v0.1.0+sha.' + checksum[:12], entry='app/auto-update.py', args=[])
+        (destination / 'lib').mkdir(exist_ok=True, mode=0o755)
+        _copy_tree(prefix / 'lib' / ('python' + PYTHON_VERSION), destination / 'lib' / ('python' + PYTHON_VERSION),
+                   excludes=('site-packages', '__pycache__'))
+        result['launchEnvironment'].update(PYTHONHOME='$HERE', PYTHONPATH='',
+            PYTHONDONTWRITEBYTECODE='1', PYTHONUNBUFFERED='1', PYTHONNOUSERSITE='1')
+        result['externalDataPaths'] = [home / 'router-apps/studioos']
 
     elif name == 'searxng':
         version = (current / 'UPSTREAM_VERSION').read_text().strip()

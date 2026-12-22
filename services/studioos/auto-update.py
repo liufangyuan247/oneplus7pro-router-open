@@ -336,11 +336,20 @@ def check():
         return
     local = UPDATES / "incoming"
     if (local / "update.json").is_file():
-        update = validate(local)
         current = json.loads((APP / "current/release.json").read_text())
-        if update and update["built_at"] > current.get("built_at", "") and update["release_id"] != (APP / "current").resolve().name:
-            apply(local, update)
-            return
+        selected = (APP / "current").resolve().name
+        hint = json.loads((local / "update.json").read_text())
+        # This descriptor is only a cheap eligibility hint. An old inbox is
+        # commonly retained after deployment; do not repeatedly hash and
+        # decompress its entire archive on every idle poll. Every candidate
+        # that can be applied still passes the complete validation below.
+        if hint.get("built_at", "") > current.get("built_at", "") and hint.get("release_id") != selected:
+            update = validate(local)
+            # Validate reopens the descriptor. Recheck its result so a changed
+            # inbox cannot use an earlier eligibility decision for promotion.
+            if update and update["built_at"] > current.get("built_at", "") and update["release_id"] != selected:
+                apply(local, update)
+                return
     if time.monotonic() < _next_channel_check:
         return
     _next_channel_check = time.monotonic() + max(300, config.get("github_poll_seconds", 300))

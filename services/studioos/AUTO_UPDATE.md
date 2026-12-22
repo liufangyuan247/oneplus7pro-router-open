@@ -8,6 +8,8 @@
 
 手机每 5 分钟查询仓库最新正式 Release，每分钟检查本地投递目录。只接受 tag 前缀 `studioos-v`，不接收草稿和预发布；按 built_at 防止自动降级。所有内容从 GitHub HTTPS API 获取，私有仓库使用手机上的 `~/router-apps/studioos/config/github-release-token`，文件权限必须为 0600。使用仅对本仓库授予 Contents: Read 的 fine-grained token；令牌不应进入仓库、对话或日志。无令牌或授权不足时本地投递更新仍有效，GitHub 渠道会报告 CHANNEL_AUTH_REQUIRED。私有仓库已授权但尚无正式 Release 时报告 NO_RELEASE_AVAILABLE；已有发布但缺少更新资产时报告 RELEASE_INCOMPLETE；已安装同版或更新版本时报告 UP_TO_DATE。Git 标签本身不等于正式 Release。
 
+本地目录先读取小型描述文件，与已安装版本比较。已安装或更旧的投递包跳过压缩包读取；符合更新条件的候选仍须完成下述所有校验，校验后再次确认版本。这样可保留旧包供维护，避免空闲时每分钟重复解压、校验整包。旧包的跳过不影响 GitHub 渠道检查。
+
 配置文件为 `~/router-apps/studioos/updates/config.json`：
 
 ```json
@@ -36,6 +38,8 @@
 阶段日志 in-progress.json 支持 updater 进程或设备重启后的完成／回滚恢复。自动更新仅接受 additive schema 声明；破坏性数据库迁移必须单独维护。自动回滚不是完整灾备，完整数据与原件备份仍使用既有 backup-studioos.sh。
 
 首次安装需要复制 auto-update.py、install-updater.py 到应用目录，再运行原生 Termux Python 的 install-updater.py；依赖已有的 stage-release.py、select-release.py、安全 runit 控制以及 requirements.lock.txt。更新器本身不从应用 Release 自动覆盖，属于少量受维护的部署基础设施。
+
+已接入隔离发布的更新器使用 `/data/local/router-releases/studioos-updater/current/run`，封存自己的 Python、标准库及动态依赖。其私有配置和业务数据仍在原应用目录。普通更新通过 `router-release check-import studioos-updater` 准备并验证候选，再通过 `import` 或 `promote` 切换；旧安装器拒绝覆盖。操作只切换更新器，不停止 StudioOS 主服务。切换前确认更新器在休眠且无维护事务；原生恢复器保留版本和启动器的回退路径。
 
 
 ## 私有插件源码同步

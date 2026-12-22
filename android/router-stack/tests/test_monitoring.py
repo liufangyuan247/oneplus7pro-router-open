@@ -141,6 +141,7 @@ class HealthMonitorTests(unittest.TestCase):
         core = self.root / 'core'
         core.mkdir()
         source = source.replace('ROOT=/data/adb/router-stack', 'ROOT=' + str(core))
+        source = source.replace('RELEASES=/data/local/router-releases', 'RELEASES=' + str(self.root / 'releases'))
         source = source.replace('APP_HOME=/data/data/com.termux/files/home', 'APP_HOME=' + str(self.home))
         source = source.replace('/data/adb/router-network/', str(self.root / 'network') + '/')
         source = source.replace('/data/adb/router-storage.conf', str(self.root / 'no-storage-config'))
@@ -176,6 +177,7 @@ class HealthMonitorTests(unittest.TestCase):
         core = self.root / 'core'
         core.mkdir()
         source = source.replace('ROOT=/data/adb/router-stack', 'ROOT=' + str(core))
+        source = source.replace('RELEASES=/data/local/router-releases', 'RELEASES=' + str(self.root / 'releases'))
         source = source.replace('APP_HOME=/data/data/com.termux/files/home', 'APP_HOME=' + str(self.home))
         source = source.replace('/data/adb/router-network/', str(self.root / 'network') + '/')
         source = source.replace('/data/adb/router-storage.conf', str(self.root / 'no-storage-config'))
